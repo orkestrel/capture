@@ -17,14 +17,13 @@ import {
 	requireCaptureBuild,
 	FIXTURE_TIMEOUT,
 } from '../../setupServer.js'
-beforeAll(() => requireCaptureBuild())
-
 // The wrapper a consumer would write: it answers the discovery request first, ahead of the output
 // initialization, the setup file, and the test files, and returns the empty configuration once it
 // has answered. Outside discovery it initializes an output file and names a test and a setup file,
 // each of which records itself, so the proofs below can see what a real Vitest touched.
 // Each case starts a real Vitest, which loads the wrapper through Vite's runner loader.
 describe('discovery through a real Vitest and a real wrapper', { timeout: FIXTURE_TIMEOUT }, () => {
+	beforeAll(() => requireCaptureBuild())
 	it('is built, so the wrapper imports the same package a consumer installs', () => {
 		expect(
 			existsSync(CAPTURE_REAL_SERVER)

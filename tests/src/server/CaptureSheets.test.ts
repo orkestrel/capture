@@ -55,7 +55,8 @@ describe('CaptureSheets over a real wrapper and real frames', { timeout: FIXTURE
 		}
 	})
 
-	it('H1x flags a partial final thumbnail row at the height limit', async () => {
+	// H1x
+	it('flags a partial final thumbnail row at the height limit', async () => {
 		const fixture = new ReaderFixture({ core, server })
 		try {
 			fixture.seed()
@@ -85,8 +86,9 @@ describe('CaptureSheets over a real wrapper and real frames', { timeout: FIXTURE
 			fixture.destroy()
 		}
 	})
+	// H1r
 	it.runIf(supportsDirectoryLinks())(
-		'H1r revalidates the sheet parent at directory creation',
+		'revalidates the sheet parent at directory creation',
 		async () => {
 			const fixture = new ReaderFixture({ core, server })
 			const outside = createScratch({ prefix: 'capture-sheet-write-' })
@@ -353,7 +355,8 @@ describe('CaptureSheets over a real wrapper and real frames', { timeout: FIXTURE
 		}
 	})
 
-	it('F3 pages a 20-variant selection by the pixel budget and returns the preflight exit', async () => {
+	// F3
+	it('pages a 20-variant selection by the pixel budget and returns the preflight exit', async () => {
 		const fixture = new ReaderFixture({ core, server })
 		try {
 			const variants = buildFixtureVariants(20)
@@ -423,24 +426,37 @@ describe('CaptureSheets over a real wrapper and real frames', { timeout: FIXTURE
 	})
 
 	it.each([
-		{ title: 'a directory that exists', output: 'tmp/existing-sheets', prepare: true },
-		{ title: 'a directory outside the workspace', output: '../outside-sheets', prepare: false },
+		{
+			title: 'a directory that exists',
+			output: 'tmp/existing-sheets',
+			existingFile: 'tmp/existing-sheets/keep.txt',
+			prepare: true,
+		},
+		{
+			title: 'a directory outside the workspace',
+			output: '../outside-sheets',
+			existingFile: undefined,
+			prepare: false,
+		},
 		{
 			title: 'a directory inside a selected capture directory',
 			output: 'tmp/captures/states/pages/sheets',
+			existingFile: undefined,
 			prepare: false,
 		},
 		{
 			title: 'a directory whose parent does not exist',
 			output: 'tmp/missing-parent/sheets',
+			existingFile: undefined,
 			prepare: false,
 		},
-	])('refuses $title before writing anything', async ({ output, prepare }) => {
+	])('refuses $title before writing anything', async ({ output, existingFile, prepare }) => {
 		const fixture = new ReaderFixture({ core, server })
 		try {
 			fixture.seed()
 			await fixture.capture({ selector: 'pages:mail', picture: true })
-			if (prepare) fixture.write(`${output}/keep.txt`, 'present before\n')
+			for (const target of existingFile === undefined ? [] : [existingFile])
+				fixture.write(target, 'present before\n')
 			const result = await fixture.run('contact-sheets', [
 				'pages:mail',
 				'--variant',

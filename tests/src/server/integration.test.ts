@@ -37,11 +37,11 @@ const LOOKUPS = `${COMPOSED_DIRECTORY}/lookups.json`
 // One workspace serves the ordered cases: the registry exists before any stage can stamp, a journey
 // publishes the lookups a state selection reads, and a capture stamps the manifest the readings use.
 // Vitest runs a file's cases in order, so each case starts from what the one before it left.
-const fixture = new ComposedFixture({ core, server })
-
-afterAll(() => fixture.destroy())
-
 describe('runner over the real engine', { timeout: FIXTURE_TIMEOUT }, () => {
+	const fixture = new ComposedFixture({ core, server })
+
+	afterAll(() => fixture.destroy())
+
 	it('refuses a stage before the registry exists, and starts no child', async () => {
 		const run = await fixture.run('journey', ['pages:mail'])
 		expect(run.code).toBe(1)
@@ -277,7 +277,7 @@ describe('CaptureRunner recovery closure', { timeout: CAPTURE_CLOSURE_TIMEOUT },
 		{ group: 'cells with a first-run event', concurrent: false },
 	])('$group', ({ concurrent }) => {
 		it.each(matrix.cells.filter((entry) => (entry.execution === undefined) === concurrent))(
-			'$title',
+			'converges closure cell: $title',
 			{ concurrent },
 			async (cell) => {
 				const workspace = await workspaces.open(cell)

@@ -102,7 +102,7 @@ describe('matchesCaptureMembers', () => {
 		expect(matchesCaptureMembers(['a', 'a'], ['a', 'b'])).toBe(false)
 	})
 
-	it('does not mutate either population', () => {
+	it('keeps both populations unmutated', () => {
 		const left = ['b', 'a']
 		const right = ['a', 'b']
 		matchesCaptureMembers(left, right)
@@ -811,7 +811,7 @@ describe('resolveCaptureStatus', () => {
 		expect(resolveCaptureStatus(['stale-own', 'duplicate', 'orphan'])).toBe('duplicate')
 	})
 
-	it('does not depend on the order the findings arrive in', () => {
+	it('ignores the order in which findings arrive', () => {
 		expect(resolveCaptureStatus(['missing', 'stale-own'])).toBe(
 			resolveCaptureStatus(['stale-own', 'missing']),
 		)

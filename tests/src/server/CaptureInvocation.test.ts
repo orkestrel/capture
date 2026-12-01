@@ -56,7 +56,8 @@ const OUTPUT = resolve(import.meta.dirname, '../../fixtures/capture/Output.ts')
 
 // Each case spawns real Node children, which the default five-second budget leaves thin on a loaded host.
 describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
-	it('X7 refuses a request path occupied by a file with a CaptureError and a CLI diagnostic', async () => {
+	// X7
+	it('refuses a request path occupied by a file with a CaptureError and a CLI diagnostic', async () => {
 		const scratch = createScratch({ prefix: 'x7-requests-file-' })
 		const invocation = new CaptureInvocation({
 			command: 'journey',
@@ -92,8 +93,9 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 		}
 	})
 	// The process reader reads a zombie through the Linux `/proc` table; without one, a zombie answers the signal probe.
+	// C3
 	it.skipIf(!existsSync('/proc/self/stat'))(
-		'C3 reads an unreaped zombie holder as ended in the claim, holder, and request sweeps',
+		'reads an unreaped zombie holder as ended in the claim, holder, and request sweeps',
 		async () => {
 			const fixture = new InvocationFixture({ core, server })
 			const zombie = await startCaptureZombie()
@@ -122,7 +124,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			}
 		},
 	)
-	it('C3 keeps a marker, a request, and a claim temporary whose holder the host cannot inspect', async () => {
+	// C3
+	it('keeps a marker, a request, and a claim temporary whose holder the host cannot inspect', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		const probes: number[] = []
 		const invocation = fixture.next({
@@ -165,7 +168,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('X7 keeps a held claim when its temporary cannot be removed, and a claim refusal over the same fault', async () => {
+	// X7
+	it('keeps a held claim when its temporary cannot be removed, and a claim refusal over the same fault', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		const marker = `${RUNNER_REQUESTS}/${CAPTURE_OWNER_FILE}`
 		const held = fixture.next({
@@ -212,7 +216,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('X7 names a child record and a retained marker only when release kept them', async () => {
+	// X7
+	it('names a child record and a retained marker only when release kept them', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		const confirmation = new AbortController()
 		const marker = resolve(fixture.scratch.path, RUNNER_REQUESTS, CAPTURE_OWNER_FILE)
@@ -252,7 +257,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('X7 names no child record for a marker id outside the invocation-id shape', async () => {
+	// X7
+	it('names no child record for a marker id outside the invocation-id shape', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		try {
 			const dead = await readExitedPid()
@@ -282,7 +288,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('X7 caps the child list a dead owner record names at the refusal limit', async () => {
+	// X7
+	it('caps the child list a dead owner record names at the refusal limit', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		try {
 			const dead = await readExitedPid()
@@ -315,7 +322,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('X7 names marker churn at the deadline without a placeholder code', () => {
+	// X7
+	it('names marker churn at the deadline without a placeholder code', () => {
 		const fixture = new InvocationFixture({ core, server })
 		const marker = `${RUNNER_REQUESTS}/${CAPTURE_OWNER_FILE}`
 		const probes: number[] = []
@@ -344,7 +352,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('X7 leaves a directory that carries a dead request file name', async () => {
+	// X7
+	it('leaves a directory that carries a dead request file name', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		try {
 			const dead = await readExitedPid()
@@ -359,7 +368,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('X6 writes a create-only survivor record and keeps the marker byte-identical', async () => {
+	// X6
+	it('writes a create-only survivor record and keeps the marker byte-identical', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		const confirmation = new AbortController()
 		const invocation = fixture.next({
@@ -410,9 +420,46 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it.each(['present', 'absent', 'unreadable', 'malformed'])(
-		'X6 reports a dead owner with its %s advisory record',
-		async (state) => {
+	// X6
+	it.for([
+		{
+			state: 'present',
+			kind: 'file',
+			text: (dead: number, id: string) =>
+				JSON.stringify({
+					pid: dead,
+					id,
+					command: 'journey',
+					children: [process.pid],
+					at: new Date().toISOString(),
+				}),
+			detail: `Unconfirmed child processes: ${String(process.pid)}`,
+			suffix: 'Confirm no capture process',
+		},
+		{
+			state: 'absent',
+			kind: 'none',
+			text: () => '',
+			detail: 'No child record exists at',
+			suffix: 'Confirm no capture process',
+		},
+		{
+			state: 'unreadable',
+			kind: 'dir',
+			text: () => '',
+			detail: 'Child record could not be read',
+			suffix: 'EISDIR',
+		},
+		{
+			state: 'malformed',
+			kind: 'file',
+			text: () => '{',
+			detail: 'Child record could not be read',
+			suffix: 'EINVAL',
+		},
+	])(
+		'reports a dead owner with its $state advisory record',
+		async ({ kind, text, detail, suffix }) => {
 			const fixture = new InvocationFixture({ core, server })
 			const dead = await readExitedPid()
 			const id = randomUUID()
@@ -420,19 +467,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			const record = resolve(fixture.scratch.path, RUNNER_REQUESTS, 'runs', id, 'survivors.json')
 			const content = JSON.stringify({ pid: dead, id })
 			fixture.scratch.write(marker, content)
-			if (state === 'present')
-				fixture.scratch.write(
-					record,
-					JSON.stringify({
-						pid: dead,
-						id,
-						command: 'journey',
-						children: [process.pid],
-						at: new Date().toISOString(),
-					}),
-				)
-			if (state === 'unreadable') mkdirSync(record, { recursive: true })
-			if (state === 'malformed') fixture.scratch.write(record, '{')
+			for (const _ of kind === 'file' ? [true] : []) fixture.scratch.write(record, text(dead, id))
+			for (const _ of kind === 'dir' ? [true] : []) mkdirSync(record, { recursive: true })
 			try {
 				const result = attempt(() => fixture.invocation.prepare())
 				expect(result.success).toBe(false)
@@ -441,28 +477,17 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 				expect.soft(message).toContain(`invocation "${id}"`)
 				expect(message).toContain(marker)
 				expect(message).toContain(record)
-				expect(message).toContain(
-					state === 'present'
-						? `Unconfirmed child processes: ${String(process.pid)}`
-						: state === 'absent'
-							? 'No child record exists at'
-							: 'Child record could not be read',
-				)
-				expect(message).toContain(
-					state === 'unreadable'
-						? 'EISDIR'
-						: state === 'malformed'
-							? 'EINVAL'
-							: 'Confirm no capture process',
-				)
+				expect(message).toContain(detail)
+				expect(message).toContain(suffix)
 				expect(readFileSync(marker, 'utf8')).toBe(content)
 			} finally {
 				fixture.destroy()
 			}
 		},
 	)
+	// X6
 	it.each(['ENOENT', 'EACCES', 'EBUSY', 'foreign'])(
-		'X6 retains ownership on record write %s and retries only missing directory once',
+		'retains ownership on record write %s and retries only missing directory once',
 		async (code) => {
 			const fixture = new InvocationFixture({ core, server })
 			const confirmation = new AbortController()
@@ -482,7 +507,7 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			invocation.prepare()
 			const marker = resolve(fixture.scratch.path, RUNNER_REQUESTS, CAPTURE_OWNER_FILE)
 			const foreign = JSON.stringify({ pid: process.pid, id: 'foreign-record-owner' })
-			if (code === 'foreign') writeFileSync(marker, foreign)
+			for (const path of code === 'foreign' ? [marker] : []) writeFileSync(path, foreign)
 			const before = readFileSync(marker, 'utf8')
 			const record = resolve(invocation.directory, 'survivors.json')
 			const execution = invocation.spawn(
@@ -518,7 +543,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			}
 		},
 	)
-	it('X6 creates a missing run directory for the survivor record', async () => {
+	// X6
+	it('creates a missing run directory for the survivor record', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		const confirmation = new AbortController()
 		const invocation = fixture.next({
@@ -551,8 +577,9 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
+	// X6
 	it.each([false, true])(
-		'X6 reads a dead holder record once and a live holder record never, alive=%s',
+		'reads a dead holder record once and a live holder record never, alive=%s',
 		async (alive) => {
 			const fixture = new InvocationFixture({ core, server })
 			const reads: string[] = []
@@ -590,7 +617,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			}
 		},
 	)
-	it('X6 ignores a dead temporary removal failure and preserves a live temporary', async () => {
+	// X6
+	it('ignores a dead temporary removal failure and preserves a live temporary', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		try {
 			const dead = await readExitedPid()
@@ -617,7 +645,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('X6 checks the id after a failed removal and leaves a foreign marker untouched', async () => {
+	// X6
+	it('checks the id after a failed removal and leaves a foreign marker untouched', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		const removals: string[] = []
 		const foreign = JSON.stringify({ pid: process.pid, id: 'foreign-after-remove' })
@@ -639,7 +668,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('X6 retains the marker after removal exhaustion and reports the code without deletion advice', async () => {
+	// X6
+	it('retains the marker after removal exhaustion and reports the code without deletion advice', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		const inactive = new AbortController()
 		const invocation = fixture.next({
@@ -668,7 +698,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('X6 labels a permanent error on the liveness re-read as unreadable', () => {
+	// X6
+	it('labels a permanent error on the liveness re-read as unreadable', () => {
 		const fixture = new InvocationFixture({ core, server })
 		const probed = new AbortController()
 		const invocation = fixture.next({
@@ -698,8 +729,9 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
+	// H1x
 	it.each(['linux', 'win32'] as const)(
-		'H1x classifies read and remove errors on %s',
+		'classifies read and remove errors on %s',
 		async (platform) => {
 			for (const operation of ['read', 'remove'] as const) {
 				for (const code of ['EPERM', 'EACCES', 'EBUSY', 'EMFILE']) {
@@ -730,8 +762,9 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			}
 		},
 	)
+	// H1x
 	it.each(CAPTURE_OWNERSHIP_CASES)(
-		'H1x classifies link $code on $platform',
+		'classifies link $code on $platform',
 		async ({ platform, code }) => {
 			const fixture = new InvocationFixture({ core, server })
 			const calls: string[] = []
@@ -756,14 +789,15 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			}
 		},
 	)
-	it('X6 Survivor composition consumes production release after the real owner exits', async () => {
+	// X6
+	it('consumes Survivor composition production release after the real owner exits', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		const owner = await leaveCaptureUnconfirmed(fixture.scratch.path, RUNNER_REQUESTS)
 		try {
 			expect(owner.published).toBe(true)
 			expect(isRunning(owner.owner)).toBe(false)
 			// Windows ends the supervised child when its owner's job closes, a moment after the owner's own exit.
-			if (process.platform === 'win32')
+			for (const _ of process.platform === 'win32' ? [true] : [])
 				await waitForCondition(
 					'the supervised child exits with its owner',
 					() => !isRunning(owner.pid),
@@ -800,12 +834,13 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			expect(message).not.toMatch(/\b(?:live|running|surviving) child processes?: \d/iu)
 			expect(fixture.scratch.read(`${RUNNER_REQUESTS}/${CAPTURE_OWNER_FILE}`)).toBe(marker)
 		} finally {
-			if (isRunning(owner.pid)) await stopCaptureTree(owner.pid)
+			await stopCaptureTree(owner.pid)
 			fixture.destroy()
 		}
 	})
+	// H1w
 	it.each(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV'])(
-		'H1w refuses unsupported POSIX link %s immediately',
+		'refuses unsupported POSIX link %s immediately',
 		async (code) => {
 			const fixture = new InvocationFixture({ core, server })
 			const calls: string[] = []
@@ -828,8 +863,9 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			}
 		},
 	)
+	// H1w
 	it.each(['write', 'link'] as const)(
-		'H1w names %s and its permanent failure code without hard-link advice',
+		'names %s and its permanent failure code without hard-link advice',
 		async (operation) => {
 			for (const code of ['ENOSPC', 'EACCES']) {
 				const fixture = new InvocationFixture({ core, server })
@@ -861,7 +897,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			}
 		},
 	)
-	it('H1v retries a changed marker after the liveness probe and preserves its new holder', async () => {
+	// H1v
+	it('retries a changed marker after the liveness probe and preserves its new holder', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		const probes: number[] = []
 		const marker = `${RUNNER_REQUESTS}/${CAPTURE_OWNER_FILE}`
@@ -886,7 +923,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('X6 DetachedSurvivor names a real surviving child after its owner process exits', async () => {
+	// X6
+	it('names a real surviving child via DetachedSurvivor after its owner process exits', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		try {
 			const survivor = await leaveCaptureSurvivor(fixture.scratch.path, RUNNER_REQUESTS)
@@ -920,14 +958,15 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 						.filter((name) => name.startsWith(`${CAPTURE_OWNER_FILE}.`)),
 				).toEqual([])
 			} finally {
-				if (isRunning(survivor.pid)) await stopCaptureTree(survivor.pid)
+				await stopCaptureTree(survivor.pid)
 				await waitForCondition('the survivor has exited', () => !isRunning(survivor.pid))
 			}
 		} finally {
 			fixture.destroy()
 		}
 	})
-	it('H1v records unconfirmed children and retries their stop on a later release', async () => {
+	// H1v
+	it('records unconfirmed children and retries their stop on a later release', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		const calls: number[] = []
 		const invocation = fixture.next({
@@ -961,8 +1000,9 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
+	// H1v
 	it.each(['EPERM', 'EACCES', 'EBUSY', 'EMFILE'])(
-		'H1v retries transient %s on link and marker read',
+		'retries transient %s on link and marker read',
 		async (code) => {
 			const fixture = new InvocationFixture({ core, server })
 			try {
@@ -974,7 +1014,7 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 							[operation]: createCaptureLinkFault(operation, code, calls),
 						},
 					})
-					if (operation === 'read') fixture.invocation.prepare()
+					for (const _ of operation === 'read' ? [true] : []) fixture.invocation.prepare()
 					const start = performance.now()
 					const result = attempt(() => invocation.prepare())
 					expect(result.success).toBe(operation === 'link')
@@ -996,8 +1036,9 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			}
 		},
 	)
+	// H1v
 	it.each(['link', 'read'] as const)(
-		'H1v bounds persistent transient errors on %s without deletion advice',
+		'bounds persistent transient errors on %s without deletion advice',
 		async (operation) => {
 			const fixture = new InvocationFixture({ core, server })
 			const invocation = fixture.next({
@@ -1006,7 +1047,7 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 				},
 			})
 			try {
-				if (operation === 'read') fixture.invocation.prepare()
+				for (const _ of operation === 'read' ? [true] : []) fixture.invocation.prepare()
 				const start = performance.now()
 				expect(() => invocation.prepare()).toThrow(/temporarily unavailable.*EBUSY.*rerun/u)
 				expect(performance.now() - start).toBeGreaterThanOrEqual(900)
@@ -1018,7 +1059,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			}
 		},
 	)
-	it.each(['EPERM', 'EBUSY'])('H1v retries %s while removing its own marker', async (code) => {
+	// H1v
+	it.each(['EPERM', 'EBUSY'])('retries %s while removing its own marker', async (code) => {
 		const fixture = new InvocationFixture({ core, server })
 		const calls: string[] = []
 		const invocation = fixture.next({
@@ -1040,7 +1082,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('H1v retries when the marker vanishes during the liveness probe', async () => {
+	// H1v
+	it('retries when the marker vanishes during the liveness probe', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		const invocation = fixture.next({
 			ownership: {
@@ -1062,7 +1105,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('H1v confirms malformed content twice before refusing without deletion advice', async () => {
+	// H1v
+	it('confirms malformed content twice before refusing without deletion advice', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		const reads: string[] = []
 		const invocation = fixture.next({
@@ -1083,7 +1127,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('H1t retains ownership and reports the child pid when real termination is unconfirmed', async () => {
+	// H1t
+	it('retains ownership and reports the child pid when real termination is unconfirmed', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		const dead = await readExitedPid()
 		const invocation = fixture.next({ terminate: () => stopCaptureTree(dead) })
@@ -1106,13 +1151,14 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			expect(() => fixture.invocation.prepare()).toThrow('Another runner holds')
 		} finally {
 			const pid = Number(/pid=(\d+)/u.exec(fixture.stdout.join(''))?.[1])
-			if (isRunning(pid)) await stopCaptureTree(pid)
+			await stopCaptureTree(pid)
 			await running.catch(() => undefined)
 			await invocation.release().catch(() => undefined)
 			fixture.destroy()
 		}
 	})
-	it('H1t keeps at most one active owner while winners exit during repeated process races', async () => {
+	// H1t
+	it('keeps at most one active owner while winners exit during repeated process races', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		try {
 			for (const round of Array.from({ length: 6 }, (_, index) => index)) {
@@ -1129,7 +1175,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('H1s release leaves a replacement owner marker intact', async () => {
+	// H1s
+	it('leaves a replacement owner marker intact on release', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		try {
 			fixture.invocation.prepare()
@@ -1141,7 +1188,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('H1t cleans a dead process temporary claim without removing a marker', async () => {
+	// H1t
+	it('cleans a dead process temporary claim without removing a marker', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		try {
 			const dead = await leaveCaptureTemporary(fixture.scratch.path, RUNNER_REQUESTS)
@@ -1161,7 +1209,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('H1t refuses dead and live owners with their recovery instructions and preserves the marker', async () => {
+	// H1t
+	it('refuses dead and live owners with their recovery instructions and preserves the marker', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		const live = await startSleeper()
 		try {
@@ -1183,7 +1232,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('H1r distinguishes empty, unreadable, and absent ownership paths', async () => {
+	// H1r
+	it('distinguishes empty, unreadable, and absent ownership paths', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		const marker = `${RUNNER_REQUESTS}/${CAPTURE_OWNER_FILE}`
 		try {
@@ -1205,7 +1255,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('H1r preserves the shutdown failure when the ownership marker cannot be removed', async () => {
+	// H1r
+	it('preserves the shutdown failure when the ownership marker cannot be removed', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		try {
 			fixture.invocation.prepare()
@@ -1231,7 +1282,8 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('H1r removes the request before beginning even a synchronously refused termination', async () => {
+	// H1r
+	it('removes the request before beginning even a synchronously refused termination', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		try {
 			fixture.invocation.prepare()
@@ -1273,7 +1325,7 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			expect(outcome.code !== 0 || outcome.signal !== null).toBe(true)
 		} finally {
 			const pid = Number(/pid=(\d+)/u.exec(fixture.stdout.join(''))?.[1])
-			if (isRunning(pid)) attempt(() => process.kill(pid, 'SIGKILL'))
+			await stopCaptureTree(pid)
 			await running
 			await other.release()
 			await fixture.invocation.release()
@@ -1579,9 +1631,9 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			})
 		} finally {
 			const descendant: unknown = parseJSON(scratch.read('descendant.json') ?? 'null')
-			if (isNumber(descendant) && isRunning(descendant)) {
-				await stopCaptureTree(descendant)
-				await waitForCondition('the orphan fixture is gone', () => !isRunning(descendant))
+			for (const pid of isNumber(descendant) ? [descendant] : []) {
+				await stopCaptureTree(pid)
+				await waitForCondition('the orphan fixture is gone', () => !isRunning(pid))
 			}
 			fixture.destroy()
 		}

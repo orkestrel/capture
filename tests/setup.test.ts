@@ -3,6 +3,7 @@ import {
 	isCapturePath,
 	isCaptureDeclaration,
 	isCaptureDestination,
+	isCaptureError,
 	isCaptureIdentity,
 	isCaptureLookup,
 	isCaptureManifest,
@@ -21,18 +22,37 @@ import {
 	FIXTURE_CASE,
 	FIXTURE_PROJECT,
 	REFUSED_PATHS,
+	CaptureContextFixture,
+	ForeignCaptureError,
+	SpecialCaptureError,
+	createCaptureCallableContext,
+	createCaptureDescriptionFixture,
+	createCaptureDigestImageFixture,
+	createCaptureDiscoveryRequest,
+	createCaptureImageFixture,
+	createCaptureSolidPicture,
 	createDeclarationFixture,
 	createDestinationFixture,
 	createIdentityFixture,
 	createLookupFixture,
 	createManifestFixture,
 	createReceiptFixture,
+	createRecordCases,
+	createRecordReport,
+	createRecordRun,
 	createRegistryFixture,
 	createRequestFixture,
 	createRunFixture,
 	createSourcesFixture,
 	createStampFixture,
 	createVitestFixture,
+	readCaptureEvidenceFailure,
+	readCapturePictureColumn,
+	readCaptureRejection,
+	readCaptureReportFixture,
+	resolveRecordPart,
+	resolveRecordSources,
+	validateCaptureRunFixture,
 } from './setup.js'
 describe('capture fixtures', () => {
 	it('lists only paths the portable-path guard refuses', () => {
@@ -80,5 +100,78 @@ describe('capture fixtures', () => {
 		expect(report.assertions.map((assertion) => assertion.case)).toEqual([FIXTURE_CASE])
 		expect(() => validateCaptureRun(createRunFixture(), report, FIXTURE_PROJECT)).not.toThrow()
 		expect(() => validateCaptureReceipt(createReceiptFixture(), report)).not.toThrow()
+		expect(readCaptureReportFixture().assertions).toEqual(report.assertions)
+		expect(() => validateCaptureRunFixture(createRunFixture())).not.toThrow()
+	})
+
+	it('captures synchronous and asynchronous refusals and brands error fixtures', async () => {
+		const error = new ForeignCaptureError('foreign')
+		expect(isCaptureError(error)).toBe(true)
+		expect(error).toMatchObject({ name: 'CaptureError', code: 'HOST', context: undefined })
+		const context = new CaptureContextFixture()
+		const special = new SpecialCaptureError('special', {
+			code: 'EVIDENCE',
+			context: { ...context },
+		})
+		expect(special.context).toEqual({ file: 'frame.png' })
+		const callable = createCaptureCallableContext()
+		expect(callable()).toBeUndefined()
+		expect(callable.file).toBe('frame.png')
+		expect(
+			readCaptureEvidenceFailure(() => {
+				throw special
+			}),
+		).toBe(special)
+		expect(readCaptureEvidenceFailure(() => 'ok')).toBeUndefined()
+		await expect(readCaptureRejection(Promise.reject(error))).resolves.toBe(error)
+		await expect(readCaptureRejection(Promise.resolve('ok'))).resolves.toBeUndefined()
+	})
+
+	it('builds solid pictures, image results, and discovery payloads deterministically', () => {
+		const picture = createCaptureSolidPicture(2, 3, 42)
+		expect(readCapturePictureColumn(picture, 1)).toEqual([42, 42, 42])
+		const image = createCaptureImageFixture('inbox', 4, 5)
+		expect(image).toMatchObject({
+			entry: { state: 'inbox', file: 'tmp/captures/states/pages/inbox--light-390.png' },
+			picture: { width: 4, height: 5 },
+			digest: 'inbox',
+		})
+		expect(createCaptureDigestImageFixture('pages/a.png', 'digest-a')).toMatchObject({
+			entry: { file: 'pages/a.png' },
+			digest: 'digest-a',
+		})
+		expect(
+			createCaptureDescriptionFixture({ root: '/repo' }, { name: 'p' }, { extra: undefined }),
+		).toEqual({
+			version: 2,
+			root: '/repo',
+			projects: [{ name: 'p' }],
+		})
+		expect(
+			createCaptureDiscoveryRequest(123, ['vitest'], 'journey.config.ts', { extra: undefined }),
+		).toMatchObject({
+			version: 2,
+			phase: 'discover',
+			pid: 123,
+			args: ['vitest'],
+			config: 'journey.config.ts',
+		})
+	})
+
+	it('resolves record fixtures and builds matching run and report snapshots', () => {
+		expect(resolveRecordPart('mail-screen')).toBe('pages:mail')
+		expect(() => resolveRecordPart('unknown-state')).toThrow('Unknown fixture state')
+		expect(resolveRecordSources('pages:mail').own).toEqual(['src/pages/mail/**'])
+		const cases = createRecordCases()
+		const report = createRecordReport(cases)
+		expect(readCaptureReport(report).assertions.length).toBeGreaterThan(0)
+		const built = createRecordRun({
+			passed: cases.map((entry) => entry.name),
+			observed: ['mail-screen'],
+			emitted: [],
+		})
+		expect(built.run.variant).toBe('light-390')
+		expect(built.registry.length).toBeGreaterThan(0)
+		expect(built.report.assertions.length).toBeGreaterThan(0)
 	})
 })

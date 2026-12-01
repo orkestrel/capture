@@ -25,9 +25,23 @@ import {
 	stopFixtureChild,
 } from '../../setupServer.js'
 describe('CaptureCLI', { timeout: FIXTURE_TIMEOUT }, () => {
-	it.each(['registry', 'journey'])(
-		'X7 leaves runs unchanged for %s usage after discovery',
-		async (command) => {
+	// X7
+	it.each([
+		{
+			command: 'registry',
+			args: ['registry', '--variant', 'nope'],
+			seedShared: false,
+			expectedError: 'Unknown variant',
+		},
+		{
+			command: 'journey',
+			args: ['journey', '--changed', 'HEAD', '--plan'],
+			seedShared: true,
+			expectedError: 'Shared journey inputs cannot be narrowed',
+		},
+	])(
+		'leaves runs unchanged for $command usage after discovery',
+		async ({ args, seedShared, expectedError }) => {
 			const fixture = new ComposedFixture(
 				{ core, server },
 				{
@@ -43,23 +57,15 @@ describe('CaptureCLI', { timeout: FIXTURE_TIMEOUT }, () => {
 				stderr: (text) => errors.push(text),
 			})
 			try {
-				if (command === 'journey') {
+				for (const path of seedShared ? ['src/shared/input-0.ts'] : []) {
 					fixture.seed()
-					fixture.write('src/shared/input-0.ts', '// shared\n')
+					fixture.write(path, '// shared\n')
 				}
 				const retained = `${fixture.requests}/runs/earlier-run/discovery.log`
 				fixture.write(retained, 'earlier evidence')
 				const before = readCaptureRuns(fixture.root, fixture.requests)
-				expect(
-					await cli.execute(
-						command === 'registry'
-							? ['registry', '--variant', 'nope']
-							: ['journey', '--changed', 'HEAD', '--plan'],
-					),
-				).toBe(64)
-				expect(errors.join('')).toContain(
-					command === 'registry' ? 'Unknown variant' : 'Shared journey inputs cannot be narrowed',
-				)
+				expect(await cli.execute(args)).toBe(64)
+				expect(errors.join('')).toContain(expectedError)
 				expect(readCaptureHeld(fixture.root, fixture.requests)).toEqual([])
 				expect(readCaptureRuns(fixture.root, fixture.requests)).toEqual(before)
 				expect(fixture.read(retained).toString('utf8')).toBe('earlier evidence')
@@ -68,7 +74,8 @@ describe('CaptureCLI', { timeout: FIXTURE_TIMEOUT }, () => {
 			}
 		},
 	)
-	it('X7 retains the changed-selection discovery directory on exit 1', async () => {
+	// X7
+	it('retains the changed-selection discovery directory on exit 1', async () => {
 		const fixture = new ComposedFixture(
 			{ core, server },
 			{
@@ -99,7 +106,8 @@ describe('CaptureCLI', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('H1x leaves runs unchanged after every usage refusal in every command', async () => {
+	// H1x
+	it('leaves runs unchanged after every usage refusal in every command', async () => {
 		const fixture = new ComposedFixture(
 			{ core, server },
 			{
@@ -135,7 +143,8 @@ describe('CaptureCLI', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('H1x retains discovery logs for exit-1 evidence refusals', async () => {
+	// H1x
+	it('retains discovery logs for exit-1 evidence refusals', async () => {
 		const fixture = new ComposedFixture(
 			{ core, server },
 			{
@@ -173,7 +182,8 @@ describe('CaptureCLI', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('H1w classifies unavailable absolute path roots as usage before sheet preflight', async () => {
+	// H1w
+	it('classifies unavailable absolute path roots as usage before sheet preflight', async () => {
 		const fixture = new ComposedFixture(
 			{ core, server },
 			{
@@ -218,7 +228,8 @@ describe('CaptureCLI', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('H1v refuses another owner case under every command with no stage or marker', async () => {
+	// H1v
+	it('refuses another owner case under every command with no stage or marker', async () => {
 		const fixture = new ComposedFixture(
 			{ core, server },
 			{
@@ -255,7 +266,8 @@ describe('CaptureCLI', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('H1v treats outside path flags as usage after refusing a held marker first', async () => {
+	// H1v
+	it('treats outside path flags as usage after refusing a held marker first', async () => {
 		const fixture = new ComposedFixture(
 			{ core, server },
 			{

@@ -26,9 +26,10 @@ import {
 } from '../../setupServer.js'
 const REGISTRY = `${COMPOSED_DIRECTORY}/registry.json`
 
-it(
-	'H1v preserves the registrar usage result when release fails',
-	async () => {
+// Each case spawns a Git repository and one Node producer per variant, which the default budget leaves thin.
+describe('CaptureRegistrar', { timeout: FIXTURE_TIMEOUT }, () => {
+	// H1v
+	it('preserves the registrar usage result when release fails', async () => {
 		const fixture = new ComposedFixture({ core, server })
 		const errors: string[] = []
 		try {
@@ -54,41 +55,37 @@ it(
 		} finally {
 			fixture.destroy()
 		}
-	},
-	FIXTURE_TIMEOUT,
-)
+	})
 
-it.runIf(supportsDirectoryLinks())(
-	'H1r rechecks registry containment after the stage child redirects its root',
-	async () => {
-		const fixture = new ComposedFixture({ core, server })
-		const outside = createScratch({ prefix: 'capture-registry-redirect-' })
-		const events: string[] = []
-		const watcher = watch(outside.path, { recursive: true }, (_event, name) =>
-			events.push(String(name)),
-		)
-		try {
-			fixture.write(
-				'node_modules/vitest/vitest.mjs',
-				`${fixture.read('node_modules/vitest/vitest.mjs').toString('utf8')}\nimport { existsSync, renameSync, symlinkSync } from 'node:fs'\nif (process.argv.includes('journey:dark-390') && existsSync(${JSON.stringify(resolve(fixture.root, COMPOSED_DIRECTORY))}) && !existsSync(${JSON.stringify(resolve(outside.path, 'moved'))})) { renameSync(${JSON.stringify(resolve(fixture.root, COMPOSED_DIRECTORY))}, ${JSON.stringify(resolve(outside.path, 'moved'))}); symlinkSync(${JSON.stringify(resolve(outside.path, 'moved'))}, ${JSON.stringify(resolve(fixture.root, COMPOSED_DIRECTORY))}, 'junction') }\n`,
+	// H1r
+	it.runIf(supportsDirectoryLinks())(
+		'rechecks registry containment after the stage child redirects its root',
+		async () => {
+			const fixture = new ComposedFixture({ core, server })
+			const outside = createScratch({ prefix: 'capture-registry-redirect-' })
+			const events: string[] = []
+			const watcher = watch(outside.path, { recursive: true }, (_event, name) =>
+				events.push(String(name)),
 			)
-			const run = await fixture.refresh()
-			await waitForDelay(20)
-			expect(fixture.stages).toHaveLength(1)
-			expect(run.code).toBe(1)
-			expect(run.stderr).toContain('outside')
-			expect(events.filter((name) => name.includes('.candidate'))).toEqual([])
-		} finally {
-			watcher.close()
-			fixture.destroy()
-			outside.destroy()
-		}
-	},
-	FIXTURE_TIMEOUT,
-)
+			try {
+				fixture.write(
+					'node_modules/vitest/vitest.mjs',
+					`${fixture.read('node_modules/vitest/vitest.mjs').toString('utf8')}\nimport { existsSync, renameSync, symlinkSync } from 'node:fs'\nif (process.argv.includes('journey:dark-390') && existsSync(${JSON.stringify(resolve(fixture.root, COMPOSED_DIRECTORY))}) && !existsSync(${JSON.stringify(resolve(outside.path, 'moved'))})) { renameSync(${JSON.stringify(resolve(fixture.root, COMPOSED_DIRECTORY))}, ${JSON.stringify(resolve(outside.path, 'moved'))}); symlinkSync(${JSON.stringify(resolve(outside.path, 'moved'))}, ${JSON.stringify(resolve(fixture.root, COMPOSED_DIRECTORY))}, 'junction') }\n`,
+				)
+				const run = await fixture.refresh()
+				await waitForDelay(20)
+				expect(fixture.stages).toHaveLength(1)
+				expect(run.code).toBe(1)
+				expect(run.stderr).toContain('outside')
+				expect(events.filter((name) => name.includes('.candidate'))).toEqual([])
+			} finally {
+				watcher.close()
+				fixture.destroy()
+				outside.destroy()
+			}
+		},
+	)
 
-// Each case spawns a Git repository and one Node producer per variant, which the default budget leaves thin.
-describe('CaptureRegistrar', { timeout: FIXTURE_TIMEOUT }, () => {
 	it('refuses inherited evidence before starting any registry stage and names the refused file', async () => {
 		for (const file of ['lookups.json', 'manifest.json']) {
 			const fixture = new ComposedFixture({ core, server })

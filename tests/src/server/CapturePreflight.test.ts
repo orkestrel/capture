@@ -36,9 +36,12 @@ import {
 } from '../../setupServer.js'
 const CHECKS = 'fixture-checks/Checks.ts'
 
-it(
-	'H1v preserves a reader discovery failure when release also fails',
-	async () => {
+// The variable the reader sets while it inspects the wrapper.
+const FLAG = 'CAPTURE'
+
+describe('CapturePreflight', { timeout: FIXTURE_TIMEOUT }, () => {
+	// H1v
+	it('preserves a reader discovery failure when release also fails', async () => {
 		const fixture = new ReaderFixture({ core, server })
 		const errors: string[] = []
 		try {
@@ -77,16 +80,12 @@ it(
 		} finally {
 			fixture.destroy()
 		}
-	},
-	FIXTURE_TIMEOUT,
-)
+	})
 
-it.each([
-	{ argv: ['--mode', 'vue'], mode: 'vue' },
-	{ argv: [], mode: 'test' },
-])(
-	'hands mode $mode from $argv to the preflight discovery child',
-	async (row) => {
+	it.each([
+		{ argv: ['--mode', 'vue'], mode: 'vue' },
+		{ argv: [], mode: 'test' },
+	])('hands mode $mode from $argv to the preflight discovery child', async (row) => {
 		const fixture = new ReaderFixture({ core, server })
 		try {
 			fixture.seed()
@@ -105,36 +104,33 @@ it.each([
 		} finally {
 			fixture.destroy()
 		}
-	},
-	FIXTURE_TIMEOUT,
-)
+	})
 
-it.each(READER_COMMANDS)(
-	'H1s retains declared focused output variants through %s',
-	async (command) => {
-		const fixture = new ReaderFixture({ core, server })
-		try {
-			fixture.seed()
-			await fixture.capture({ variants: [...VARIANTS], picture: true })
-			const result = await fixture.run(command, [
-				'examples:files',
-				'--variant',
-				'light-320',
-				...(command === 'contact-sheets' ? ['--output', 'tmp/focused-output'] : []),
-			])
-			expect(result.status === 0 ? 0 : result.stderr).toBe(0)
-			expect(result.stdout).toContain('files-reading--light-320.png')
-			expect(result.stdout).not.toContain('files-reading--dark-320.png')
-		} finally {
-			fixture.destroy()
-		}
-	},
-	FIXTURE_TIMEOUT,
-)
+	// H1s
+	it.each(READER_COMMANDS)(
+		'retains declared focused output variants through %s',
+		async (command) => {
+			const fixture = new ReaderFixture({ core, server })
+			try {
+				fixture.seed()
+				await fixture.capture({ variants: [...VARIANTS], picture: true })
+				const result = await fixture.run(command, [
+					'examples:files',
+					'--variant',
+					'light-320',
+					...(command === 'contact-sheets' ? ['--output', 'tmp/focused-output'] : []),
+				])
+				expect(result.status === 0 ? 0 : result.stderr).toBe(0)
+				expect(result.stdout).toContain('files-reading--light-320.png')
+				expect(result.stdout).not.toContain('files-reading--dark-320.png')
+			} finally {
+				fixture.destroy()
+			}
+		},
+	)
 
-it(
-	'H1s retains geometry and thumbnails after judging full decoded frames',
-	async () => {
+	// H1s
+	it('retains geometry and thumbnails after judging full decoded frames', async () => {
 		const fixture = new ReaderFixture({ core, server })
 		try {
 			fixture.seed()
@@ -154,16 +150,10 @@ it(
 		} finally {
 			fixture.destroy()
 		}
-	},
-	FIXTURE_TIMEOUT,
-)
+	})
 
-// The variable the reader sets while it inspects the wrapper.
-const FLAG = 'CAPTURE'
-
-it(
-	'H1r refuses an outside journeys root and selector usage through both readers',
-	async () => {
+	// H1r
+	it('refuses an outside journeys root and selector usage through both readers', async () => {
 		const fixture = new ReaderFixture({ core, server })
 		const outside = createScratch({ prefix: 'capture-journeys-outside-' })
 		try {
@@ -181,37 +171,36 @@ it(
 			fixture.destroy()
 			outside.destroy()
 		}
-	},
-	FIXTURE_TIMEOUT,
-)
+	})
 
-it.runIf(supportsDirectoryLinks())(
-	'H1r refuses a journeys root redirected outside the workspace',
-	async () => {
-		const fixture = new ReaderFixture({ core, server })
-		const outside = createScratch({ prefix: 'capture-journeys-root-' })
-		try {
-			fixture.seed()
-			await fixture.capture({ selector: 'pages:mail', picture: true })
-			renameSync(resolve(fixture.root, 'tmp/journey'), resolve(outside.path, 'journey'))
-			symlinkSync(
-				resolve(outside.path, 'journey'),
-				resolve(fixture.root, 'tmp/journey'),
-				'junction',
-			)
-			for (const command of READER_COMMANDS) {
-				const args = command === 'preflight' ? [] : ['--output', 'tmp/refused-sheets']
-				const run = await fixture.run(command, ['pages:mail', '--variant', 'light-390', ...args])
-				expect(run.status).toBe(64)
-				expect(run.stderr).toContain('outside')
+	// H1r
+	it.runIf(supportsDirectoryLinks())(
+		'refuses a journeys root redirected outside the workspace',
+		async () => {
+			const fixture = new ReaderFixture({ core, server })
+			const outside = createScratch({ prefix: 'capture-journeys-root-' })
+			try {
+				fixture.seed()
+				await fixture.capture({ selector: 'pages:mail', picture: true })
+				renameSync(resolve(fixture.root, 'tmp/journey'), resolve(outside.path, 'journey'))
+				symlinkSync(
+					resolve(outside.path, 'journey'),
+					resolve(fixture.root, 'tmp/journey'),
+					'junction',
+				)
+				for (const command of READER_COMMANDS) {
+					const args = command === 'preflight' ? [] : ['--output', 'tmp/refused-sheets']
+					const run = await fixture.run(command, ['pages:mail', '--variant', 'light-390', ...args])
+					expect(run.status).toBe(64)
+					expect(run.stderr).toContain('outside')
+				}
+			} finally {
+				fixture.destroy()
+				outside.destroy()
 			}
-		} finally {
-			fixture.destroy()
-			outside.destroy()
-		}
-	},
-	FIXTURE_TIMEOUT,
-)
+		},
+	)
+})
 
 describe('H1 shared reader judgment', { timeout: FIXTURE_TIMEOUT }, () => {
 	it.each(READER_COMMANDS)(

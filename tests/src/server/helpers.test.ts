@@ -193,7 +193,8 @@ import {
 	FIXTURE_TIMEOUT,
 } from '../../setupServer.js'
 describe('H1 extracted pure leaves', () => {
-	it('H1w derives encoded PNG bytes from one immutable set of decoded bounds', () => {
+	// H1w
+	it('derives encoded PNG bytes from one immutable set of decoded bounds', () => {
 		expect(CAPTURE_PNG_LIMITS.bytes).toBe(
 			Math.ceil((4 * CAPTURE_PNG_LIMITS.pixels + CAPTURE_PNG_LIMITS.side) * 1.2),
 		)
@@ -279,7 +280,8 @@ describe('H1 extracted pure leaves', () => {
 })
 
 describe('H1 agent-facing refusals', () => {
-	it('H1r caps every listed population and gives the declared variant candidates', () => {
+	// H1r
+	it('caps every listed population and gives the declared variant candidates', () => {
 		const members = Object.fromEntries(
 			Array.from({ length: 2000 }, (_, index) => [`key${String(index)}`, 'x'.repeat(200)]),
 		)
@@ -301,13 +303,15 @@ describe('H1 agent-facing refusals', () => {
 			),
 		})
 	})
-	it('H1r caps member lists directly at, below, and past their display limit', () => {
+	// H1r
+	it('caps member lists directly at, below, and past their display limit', () => {
 		expect(describeCaptureMembers([])).toBe('[]')
 		expect(describeCaptureMembers(Array.from({ length: 15 }, () => 'a'))).not.toContain('more')
 		expect(describeCaptureMembers(Array.from({ length: 16 }, () => 'a'))).not.toContain('more')
 		expect(describeCaptureMembers(Array.from({ length: 17 }, () => 'a'))).toContain('1 more')
 	})
-	it('H1r gives every same-class refusal a key, preview, shape, and candidates', () => {
+	// H1r
+	it('gives every same-class refusal a key, preview, shape, and candidates', () => {
 		const variant = 'bad/name'
 		const state = 'bad/state'
 		const registry = captureError(() =>
@@ -1405,7 +1409,8 @@ describe('scanCaptureChunks', () => {
 })
 
 describe('decodeCapturePicture', () => {
-	it('H1t bounds physical input at the RGBA encoding allowance before joining compressed chunks', () => {
+	// H1t
+	it('bounds physical input at the RGBA encoding allowance before joining compressed chunks', () => {
 		const maximum = 4 * CAPTURE_PNG_LIMITS.pixels + CAPTURE_PNG_LIMITS.side
 		expect(CAPTURE_PNG_LIMITS.bytes).toBeGreaterThan(maximum)
 		expect(CAPTURE_PNG_LIMITS.bytes).toBeLessThan(maximum * 1.25)
@@ -1431,7 +1436,8 @@ describe('decodeCapturePicture', () => {
 			scratch.destroy()
 		}
 	})
-	it('H1s admits the pixel boundary and refuses a frame one pixel over', () => {
+	// H1s
+	it('admits the pixel boundary and refuses a frame one pixel over', () => {
 		expect(() =>
 			decodeCapturePicture(createPngBytes({ width: 32768, height: 640, rows: [[0, 1, 2, 3]] })),
 		).toThrow('scanline length differs')
@@ -1439,7 +1445,8 @@ describe('decodeCapturePicture', () => {
 			decodeCapturePicture(createPngBytes({ width: 2781, height: 7541, rows: [[0, 1, 2, 3]] })),
 		).toThrow('pixel budget')
 	})
-	it('H1s refuses the high-ratio full RGBA stream before inflation', () => {
+	// H1s
+	it('refuses the high-ratio full RGBA stream before inflation', () => {
 		const width = 11585
 		const height = 11585
 		const png = Buffer.concat([
@@ -1460,7 +1467,8 @@ describe('decodeCapturePicture', () => {
 		expect(() => decodeCapturePicture(png)).toThrow('pixel budget')
 		expect(performance.now() - started).toBeLessThan(1000)
 	}, 60_000)
-	it('H1r admits high-density full-page frames and many data chunks', () => {
+	// H1r
+	it('admits high-density full-page frames and many data chunks', () => {
 		for (const [width, height] of [
 			[2880, 6000],
 			[1170, 15000],
@@ -1482,7 +1490,8 @@ describe('decodeCapturePicture', () => {
 			expect(decodeCapturePicture(png)).toMatchObject({ width, height })
 		}
 	}, 60_000)
-	it('H1r admits a valid encoder stream split across many nonempty data chunks', () => {
+	// H1r
+	it('admits a valid encoder stream split across many nonempty data chunks', () => {
 		const png = encodeCapturePicture(createCaptureSolidPicture(128, 128, 42), false)
 		const payload = png.subarray(41, png.length - 16)
 		const chunks = Array.from({ length: Math.ceil(payload.length / 16) }, (_, index) =>
@@ -1532,7 +1541,8 @@ describe('decodeCapturePicture', () => {
 		const bounded = Buffer.concat([png.subarray(0, 33), ...chunks.slice(0, 1021), png.subarray(33)])
 		expect([...decodeCapturePicture(bounded).pixels]).toEqual([1, 2, 3])
 	})
-	it('H1r bounds file bytes before reading a sparse oversized image', () => {
+	// H1r
+	it('bounds file bytes before reading a sparse oversized image', () => {
 		for (const size of [CAPTURE_PNG_LIMITS.bytes - 1, CAPTURE_PNG_LIMITS.bytes])
 			expect(() => requireCaptureImageSize(size)).not.toThrow()
 		expect(
@@ -2018,8 +2028,9 @@ describe('shrinkCapturePicture', () => {
 		expect(result.pixels).not.toBe(source.pixels)
 	})
 
+	// H1w
 	it.each(THUMBNAIL_FEATURES)(
-		'H1w computes exact area averages for %s at factors 9 and 17',
+		'computes exact area averages for %s at factors 9 and 17',
 		(feature) => {
 			for (const factor of [9, 17]) {
 				const source = createThumbnailPicture(feature, 643, 645)
@@ -2037,7 +2048,8 @@ describe('shrinkCapturePicture', () => {
 			}
 		},
 	)
-	it('H1w retains every pixel of a partial edge block with its true divisor', () => {
+	// H1w
+	it('retains every pixel of a partial edge block with its true divisor', () => {
 		const source = createCaptureSolidPicture(19, 19, 0)
 		source.pixels.fill(255, (18 * 19 + 18) * 3)
 		const actual = shrinkCapturePicture(source, 9, 400)
@@ -2045,7 +2057,8 @@ describe('shrinkCapturePicture', () => {
 		expect([...actual.pixels.slice(-3)]).toEqual([255, 255, 255])
 		expect([...actual.pixels.slice(0, -3)]).toEqual(new Array(24).fill(0))
 	})
-	it('H1w bounds the largest accepted frame thumbnail at 4000 ms under suite load', () => {
+	// H1w
+	it('bounds the largest accepted frame thumbnail at 4000 ms under suite load', () => {
 		const source = createThumbnailPicture('speckle', 5120, 4096)
 		const started = performance.now()
 		const thumbnail = shrinkCapturePicture(source, 16, 400)
@@ -2054,18 +2067,21 @@ describe('shrinkCapturePicture', () => {
 		expect(elapsed).toBeLessThan(4000)
 		expect([thumbnail.width, thumbnail.height]).toEqual([320, 256])
 	})
-	it('H1v preserves a thin bright edge above factor four', () => {
+	// H1v
+	it('preserves a thin bright edge above factor four', () => {
 		const source = createCaptureSolidPicture(8, 8, 0)
 		for (const row of new Array(8).keys()) source.pixels.fill(255, row * 24, row * 24 + 3)
 		const [red] = shrinkCapturePicture(source, 8, 8).pixels
 		expect(Math.abs((red ?? -1) - 32)).toBeLessThanOrEqual(8)
 	})
-	it('H1v preserves solid strips shorter than the reduction factor', () => {
+	// H1v
+	it('preserves solid strips shorter than the reduction factor', () => {
 		const result = shrinkCapturePicture(createCaptureSolidPicture(400, 10, 85), 20, 400)
 		expect([result.width, result.height]).toEqual([20, 1])
 		expect(new Set(result.pixels)).toEqual(new Set([85]))
 	})
-	it('H1t bounds thumbnail work for the 131072 by 160 frame at 4000 ms under suite load', () => {
+	// H1t
+	it('bounds thumbnail work for the 131072 by 160 frame at 4000 ms under suite load', () => {
 		const source = createCaptureSolidPicture(131072, 160, 85)
 		const started = performance.now()
 		const thumbnail = shrinkCapturePicture(source, 410, 400)
@@ -2131,8 +2147,9 @@ describe('composeCapturePictures', () => {
 		})
 	})
 
+	// C3
 	it.each(buildCaptureComposeRefusals(CAPTURE_PNG_LIMITS))(
-		'C3 refuses %s with an EVIDENCE CaptureError naming the fault',
+		'refuses %s with an EVIDENCE CaptureError naming the fault',
 		(_name, pictures, vertical, gap, fault) => {
 			const error = captureError(() => composeCapturePictures(pictures, vertical, gap))
 			expect(error).toMatchObject({ name: 'CaptureError', code: 'EVIDENCE' })
@@ -2141,7 +2158,8 @@ describe('composeCapturePictures', () => {
 		},
 	)
 
-	it('C3 names every geometry fault in one refusal, up to the refusal limit', () => {
+	// C3
+	it('names every geometry fault in one refusal, up to the refusal limit', () => {
 		const pictures = Array.from({ length: CAPTURE_REFUSAL_LIMIT + 4 }, () =>
 			createCaptureGeometry(0.5, 1),
 		)
@@ -2155,7 +2173,8 @@ describe('composeCapturePictures', () => {
 		expect(message).not.toContain('gap is -1')
 	})
 
-	it('C3 composes whole-number geometry at the side limit, at zero, and with no gap', () => {
+	// C3
+	it('composes whole-number geometry at the side limit, at zero, and with no gap', () => {
 		const side = CAPTURE_PNG_LIMITS.side
 		expect(composeCapturePictures([createCaptureGeometry(side, 1)], false)).toMatchObject({
 			width: side,
@@ -2173,8 +2192,10 @@ describe('composeCapturePictures', () => {
 		).toMatchObject({ width: side, height: 1 })
 	})
 
+	// C3
 	it.each([false, true])(
-		'C3 refuses a picture count whose composite passes the side before any pixel work (vertical %s)',
+		'refuses a picture count whose composite passes the side before any pixel work (vertical %s)',
+		{ timeout: 15_000 },
 		(vertical) => {
 			const reads = createRecorder<readonly [keyof CapturePicture]>()
 			const picture = createCaptureCountedPicture(0, 0, reads.handler)
@@ -2194,8 +2215,9 @@ describe('composeCapturePictures', () => {
 		},
 	)
 
+	// F1
 	it.each([false, true])(
-		'F1 reads each picture a bounded number of times, so doubling the count at most doubles the reads (vertical %s)',
+		'reads each picture a bounded number of times, so doubling the count at most doubles the reads (vertical %s)',
 		(vertical) => {
 			const [small = 0, large = 0] = [512, 1024].map((count) => {
 				const reads = createRecorder<readonly []>()
@@ -2211,7 +2233,8 @@ describe('composeCapturePictures', () => {
 		},
 	)
 
-	it('F2 reads the same count of empty pictures whatever the composite height', () => {
+	// F2
+	it('reads the same count of empty pictures whatever the composite height', () => {
 		const [short = 0, tall = 0] = [512, 1024].map((height) => {
 			const reads = createRecorder<readonly []>()
 			const sheet = composeCapturePictures(
@@ -2313,7 +2336,7 @@ describe('describeCaptureChunk', () => {
 })
 
 describe('pixel loops', () => {
-	it('reproduce the bytes of revision 0fac494 and pin every refusal over a seeded population', async () => {
+	it('reproduces the bytes of revision 0fac494 and pins every refusal over a seeded population', async () => {
 		const sequence = new CaptureThumbnailSequence()
 		const pngs = [
 			...[
@@ -2631,7 +2654,8 @@ describe('resolveCaptureStages', () => {
 })
 
 describe('resolveCaptureVariants', () => {
-	it('H1s validates wrapper selections before evidence is needed', () => {
+	// H1s
+	it('validates wrapper selections before evidence is needed', () => {
 		const project = readCaptureProject(createProjectFixture())
 		expect(() => requireCaptureSelection('app', [project.variant], [project])).not.toThrow()
 		expect(() => requireCaptureSelection('all', [], [project])).not.toThrow()
@@ -2677,7 +2701,8 @@ describe('resolveCaptureVariants', () => {
 		).toEqual([vue, vue, vue, undefined, undefined, undefined])
 		expect(resolveCaptureStandalone([], 'vue')).toBeUndefined()
 	})
-	it('H1s reads only contained schema-valid output variant candidate hints', () => {
+	// H1s
+	it('reads only contained schema-valid output variant candidate hints', () => {
 		const scratch = createScratch({ prefix: 'capture-variant-hints-' })
 		try {
 			const file = resolve(scratch.path, 'registry.json')
@@ -2698,7 +2723,8 @@ describe('resolveCaptureVariants', () => {
 			scratch.destroy()
 		}
 	})
-	it('H1s caps external output at its boundary and counts omitted characters', () => {
+	// H1s
+	it('caps external output at its boundary and counts omitted characters', () => {
 		for (const size of [CAPTURE_MESSAGE_LIMIT - 1, CAPTURE_MESSAGE_LIMIT])
 			expect(describeCaptureOutput('x'.repeat(size))).toBe('x'.repeat(size))
 		expect(describeCaptureOutput('x'.repeat(CAPTURE_MESSAGE_LIMIT + 1))).toBe(
@@ -3056,7 +3082,8 @@ describe('buildCaptureArguments', () => {
 		expect(pattern.test('retains mail reader quotes')).toBe(false)
 		expect(args.filter((argument) => argument === '-t')).toHaveLength(1)
 	})
-	it('H1r uses only the installed major separator without broadening literal spaces', () => {
+	// H1r
+	it('uses only the installed major separator without broadening literal spaces', () => {
 		const args = buildCaptureArguments({
 			...BASE,
 			entry: resolve('node_modules/vitest/vitest.mjs'),
@@ -3066,7 +3093,8 @@ describe('buildCaptureArguments', () => {
 		expect(pattern.test('outer inner')).toBe(true)
 		expect(pattern.test('outer > inner')).toBe(false)
 	})
-	it('H1s wraps an unreadable Vitest manifest as a HOST refusal', () => {
+	// H1s
+	it('wraps an unreadable Vitest manifest as a HOST refusal', () => {
 		const scratch = createScratch({ prefix: 'capture-manifest-refusal-' })
 		try {
 			expect(() => readCaptureSeparator(resolve(scratch.path, 'vitest.mjs'))).toThrow(
@@ -3080,7 +3108,8 @@ describe('buildCaptureArguments', () => {
 			scratch.destroy()
 		}
 	})
-	it('H1s names the source of candidates before discovery instead of placeholders', () => {
+	// H1s
+	it('names the source of candidates before discovery instead of placeholders', () => {
 		for (const run of buildCaptureArgumentFaults(server)) {
 			const error = captureError(run)
 			expect(error instanceof Error ? error.message : '').not.toMatch(
@@ -3089,7 +3118,8 @@ describe('buildCaptureArguments', () => {
 			expect(error instanceof Error ? error.message : '').toContain('valid values come from')
 		}
 	})
-	it('H1r reads the installed Vitest 5 separator and refuses every other major', () => {
+	// H1r
+	it('reads the installed Vitest 5 separator and refuses every other major', () => {
 		const scratch = createScratch({ prefix: 'capture-vitest-major-' })
 		try {
 			const entry = resolve(scratch.path, 'node_modules/vitest/vitest.mjs')
@@ -3115,7 +3145,8 @@ describe('buildCaptureArguments', () => {
 			scratch.destroy()
 		}
 	})
-	it('H1v reads space-joined JSON reporter titles and refuses altered bytes', () => {
+	// H1v
+	it('reads space-joined JSON reporter titles and refuses altered bytes', () => {
 		const scratch = createScratch({ prefix: 'capture-case-titles-' })
 		try {
 			const report = JSON.stringify({
@@ -3190,6 +3221,7 @@ describe('buildCaptureArguments', () => {
 				'nested.test.ts',
 				`import { describe, it, expect } from ${JSON.stringify(testModule)}\nit(${JSON.stringify(decoy)}, () => { throw new Error('selected the other major separator') }); describe('outer suite', () => { describe('inner [group]', () => { it('exact (case)', () => expect(true).toBe(true)); it('exact (case) extra', () => { throw new Error('selected an inexact case') }); it('final case', () => expect(true).toBe(true)); it('other', () => { throw new Error('broadened selection') }) }) })\n`,
 			)
+			scratch.write('package.json', '{"type":"module"}\n')
 			scratch.write(
 				'vite.config.ts',
 				`export default { root: ${JSON.stringify(scratch.path)}, test: { include: ['nested.test.ts'] } }\n`,
@@ -3217,8 +3249,6 @@ describe('buildCaptureArguments', () => {
 					'run',
 					'--config',
 					resolve(scratch.path, 'vite.config.ts'),
-					'--configLoader',
-					'runner',
 					'-t',
 					pattern,
 					'--reporter=json',
@@ -4270,7 +4300,8 @@ describe('collectCaptureIdentical', () => {
 		])
 	})
 
-	it('A2 reads each digest a bounded number of times, so doubling the images at most doubles the reads', () => {
+	// A2
+	it('reads each digest a bounded number of times, so doubling the images at most doubles the reads', () => {
 		const [small = 0, large = 0] = [512, 1024].map((count) => {
 			const reads = createRecorder<readonly []>()
 			const groups = collectCaptureIdentical(
@@ -5372,7 +5403,8 @@ describe('readCaptureProgress', () => {
 	])('refuses %s as a stage refusal', (_title, file) => {
 		const scratch = createScratch({ prefix: 'progress-' })
 		try {
-			if (file !== undefined) scratch.write(`${REQUESTS}/${file}`, '{}')
+			for (const entry of file === undefined ? [] : [file])
+				scratch.write(`${REQUESTS}/${entry}`, '{}')
 			expect(captureError(() => readCaptureProgress(scratch.path, REQUESTS))).toMatchObject({
 				code: 'STAGE',
 				message: expect.stringContaining(

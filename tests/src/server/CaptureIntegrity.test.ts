@@ -2,15 +2,7 @@ import { captureError } from '@orkestrel/test'
 import * as core from '@src/core'
 import * as server from '@src/server'
 import { execFileSync } from 'node:child_process'
-import {
-	existsSync,
-	linkSync,
-	readdirSync,
-	renameSync,
-	rmSync,
-	symlinkSync,
-	utimesSync,
-} from 'node:fs'
+import { existsSync, linkSync, readdirSync, renameSync, rmSync, symlinkSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseJSON } from '@orkestrel/contract'
 import { executeSync } from '@orkestrel/process/server'
@@ -49,6 +41,7 @@ import {
 	READ_REFUSALS,
 	STALE_CHANGES,
 	VARIANTS,
+	applyStaleChange,
 	readFixtureManifest,
 } from '../../setupServer.js'
 // A host that cannot link a file cannot build the hard-link alias the duplicate-image case needs;
@@ -57,39 +50,45 @@ const LINKED = supportsFileLinks()
 
 const MAIL_LIGHT = { selector: 'pages:mail', variants: ['light-390'] }
 
-// Directory junction support is probed independently of file-link privileges.
-it.runIf(supportsDirectoryLinks())(
-	'refuses a bounded input behind an outside directory junction before a stage runs',
-	async () => {
-		const fixture = new IntegrityFixture({ core, server })
-		const outside = createScratch({ prefix: 'capture-input-junction-' })
-		try {
-			fixture.seed()
-			outside.write('source.ts', 'outside the workspace')
-			symlinkSync(outside.path, resolve(fixture.root, 'src/linked'), 'junction')
-			const stage = fixture.stage()
-			const engine = new CaptureIntegrity({ ...fixture.options, inputs: ['src/linked/source.ts'] })
-			await expect(
-				engine.stamp({
-					...stage,
-					projects: stage.projects.map((project) => ({
-						...project,
-						inputs: ['src/linked/source.ts'],
-					})),
-				}),
-			).rejects.toMatchObject({ code: 'CONTAINMENT' })
-			expect(existsSync(resolve(fixture.root, stage.report))).toBe(false)
-			expect(outside.read('source.ts')).toBe('outside the workspace')
-		} finally {
-			fixture.destroy()
-			outside.destroy()
-		}
-	},
-)
+describe('CaptureIntegrity symlink containment', { timeout: FIXTURE_TIMEOUT }, () => {
+	// Directory junction support is probed independently of file-link privileges.
+	it.runIf(supportsDirectoryLinks())(
+		'refuses a bounded input behind an outside directory junction before a stage runs',
+		async () => {
+			const fixture = new IntegrityFixture({ core, server })
+			const outside = createScratch({ prefix: 'capture-input-junction-' })
+			try {
+				fixture.seed()
+				outside.write('source.ts', 'outside the workspace')
+				symlinkSync(outside.path, resolve(fixture.root, 'src/linked'), 'junction')
+				const stage = fixture.stage()
+				const engine = new CaptureIntegrity({
+					...fixture.options,
+					inputs: ['src/linked/source.ts'],
+				})
+				await expect(
+					engine.stamp({
+						...stage,
+						projects: stage.projects.map((project) => ({
+							...project,
+							inputs: ['src/linked/source.ts'],
+						})),
+					}),
+				).rejects.toMatchObject({ code: 'CONTAINMENT' })
+				expect(existsSync(resolve(fixture.root, stage.report))).toBe(false)
+				expect(outside.read('source.ts')).toBe('outside the workspace')
+			} finally {
+				fixture.destroy()
+				outside.destroy()
+			}
+		},
+	)
+})
 
 describe('CaptureIntegrity changed Git selection', { timeout: FIXTURE_TIMEOUT }, () => {
+	// H1t
 	it.each(['state', 'case', 'portfolio'] as const)(
-		'H1t names an unknown %s before deriving reader variants',
+		'names an unknown %s before deriving reader variants',
 		async (flag) => {
 			const fixture = new IntegrityFixture({ core, server })
 			try {
@@ -108,7 +107,8 @@ describe('CaptureIntegrity changed Git selection', { timeout: FIXTURE_TIMEOUT },
 			}
 		},
 	)
-	it('H1s caps actual Git stderr with an omitted-character count', () => {
+	// H1s
+	it('caps actual Git stderr with an omitted-character count', () => {
 		const fixture = new IntegrityFixture({ core, server })
 		try {
 			fixture.seed()
@@ -122,7 +122,8 @@ describe('CaptureIntegrity changed Git selection', { timeout: FIXTURE_TIMEOUT },
 			fixture.destroy()
 		}
 	})
-	it('H1s gives selection refusals bounded declared candidates', async () => {
+	// H1s
+	it('gives selection refusals bounded declared candidates', async () => {
 		const fixture = new IntegrityFixture({ core, server })
 		try {
 			fixture.seed()
@@ -339,40 +340,7 @@ describe(
 						'current',
 						'current',
 					])
-					if (change === 'missing') rmSync(resolve(fixture.root, MAIL_IMAGE))
-					if (change === 'image-bytes')
-						fixture.write(MAIL_IMAGE, Buffer.concat([PNG, Buffer.from('changed')]))
-					if (change === 'image-time')
-						utimesSync(resolve(fixture.root, MAIL_IMAGE), new Date(), new Date(Date.now() + 2000))
-					if (change === 'own-bytes') fixture.write('src/mail/view.ts', '// own drift\n')
-					if (change === 'own-add') fixture.write('src/mail/new.ts', '// own added\n')
-					if (change === 'own-remove') rmSync(resolve(fixture.root, 'src/mail/view.ts'))
-					if (change === 'shared-bytes') fixture.write('src/shared/theme.ts', '// shared drift\n')
-					if (change === 'shared-add') fixture.write('src/shared/new.ts', '// shared added\n')
-					if (change === 'shared-remove') rmSync(resolve(fixture.root, 'src/shared/theme.ts'))
-					if (change === 'unstamped' || change === 'obsolete-owner') {
-						const manifest = readCaptureManifest(
-							readCaptureFixtureJSON(fixture, fixture.options.manifest),
-							fixture.options.manifest,
-						)
-						fixture.write(
-							fixture.options.manifest,
-							JSON.stringify(
-								buildCaptureManifestDocument({
-									...manifest,
-									entries: Object.fromEntries(
-										Object.entries(manifest.entries).flatMap(([key, entry]) =>
-											key !== 'pages/mail-screen--light-390.png'
-												? [[key, entry]]
-												: change === 'unstamped'
-													? []
-													: [[key, { ...entry, part: 'obsolete' }]],
-										),
-									),
-								}),
-							),
-						)
-					}
+					applyStaleChange(fixture, change)
 					const after = await fixture.engine.check(MAIL_LIGHT)
 					expect(after.entries.find((entry) => entry.state === 'mail-screen')?.status).toBe(status)
 					expect(
@@ -1008,9 +976,10 @@ describe('CaptureIntegrity atomic stage refusals', { timeout: FIXTURE_TIMEOUT },
 			expect((await fixture.engine.lookup(lookup)).case).toBe(MAIL)
 			const journal = readCaptureFixtureJSON(fixture, fixture.options.lookups)
 			if (!isCaptureLookupJournal(journal)) throw new Error('Missing lookup journal')
-			if (fault === 'unauthorized run') {
-				for (const file of new Set(journal.lookups.map((entry) => entry.run.file)))
-					fixture.write(`${file}.foreign`, fixture.read(file))
+			for (const file of fault === 'unauthorized run'
+				? new Set(journal.lookups.map((entry) => entry.run.file))
+				: []) {
+				fixture.write(`${file}.foreign`, fixture.read(file))
 			}
 			const altered = {
 				...journal,
@@ -2035,7 +2004,7 @@ describe('CaptureIntegrity registry reading', { timeout: FIXTURE_TIMEOUT }, () =
 		},
 	)
 
-	it('does not infer collection receipts from historical lookups', async () => {
+	it('refuses to infer collection receipts from historical lookups', async () => {
 		const fixture = new IntegrityFixture({ core, server })
 		try {
 			fixture.seed()

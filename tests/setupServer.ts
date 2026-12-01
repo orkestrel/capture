@@ -75,7 +75,14 @@ import {
 	inspectProcess,
 	killTree,
 } from '@orkestrel/process/server'
-import { retryUntil, waitForCondition, waitForEvent, requireValue } from '@orkestrel/test'
+import type { MatrixCase, MatrixSubject, StateScenario } from '@orkestrel/test'
+import {
+	buildMatrixSubjects,
+	retryUntil,
+	waitForCondition,
+	waitForEvent,
+	requireValue,
+} from '@orkestrel/test'
 import { createScratch, isRunning, readProgress } from '@orkestrel/test/server'
 // The plain Node writer imports this module; consumer readers load source guards only when called.
 
@@ -543,6 +550,70 @@ export const STALE_CHANGES = Object.freeze([
 	{ change: 'image-time', status: 'unstamped' },
 	{ change: 'obsolete-owner', status: 'orphan' },
 ] as const)
+
+const STALE_APPLIERS: Readonly<
+	Record<(typeof STALE_CHANGES)[number]['change'], (fixture: IntegrityFixture) => void>
+> = Object.freeze({
+	missing: (fixture) => rmSync(resolve(fixture.root, MAIL_IMAGE)),
+	'image-bytes': (fixture) =>
+		fixture.write(MAIL_IMAGE, Buffer.concat([PNG, Buffer.from('changed')])),
+	'image-time': (fixture) =>
+		utimesSync(resolve(fixture.root, MAIL_IMAGE), new Date(), new Date(Date.now() + 2000)),
+	'own-bytes': (fixture) => fixture.write('src/mail/view.ts', '// own drift\n'),
+	'own-add': (fixture) => fixture.write('src/mail/new.ts', '// own added\n'),
+	'own-remove': (fixture) => rmSync(resolve(fixture.root, 'src/mail/view.ts')),
+	'shared-bytes': (fixture) => fixture.write('src/shared/theme.ts', '// shared drift\n'),
+	'shared-add': (fixture) => fixture.write('src/shared/new.ts', '// shared added\n'),
+	'shared-remove': (fixture) => rmSync(resolve(fixture.root, 'src/shared/theme.ts')),
+	unstamped: (fixture) => {
+		const manifest = fixture.modules.server.readCaptureManifest(
+			readCaptureFixtureJSON(fixture, fixture.options.manifest),
+			fixture.options.manifest,
+		)
+		fixture.write(
+			fixture.options.manifest,
+			JSON.stringify(
+				fixture.modules.server.buildCaptureManifestDocument({
+					...manifest,
+					entries: Object.fromEntries(
+						Object.entries(manifest.entries).filter(
+							([key]) => key !== 'pages/mail-screen--light-390.png',
+						),
+					),
+				}),
+			),
+		)
+	},
+	'obsolete-owner': (fixture) => {
+		const manifest = fixture.modules.server.readCaptureManifest(
+			readCaptureFixtureJSON(fixture, fixture.options.manifest),
+			fixture.options.manifest,
+		)
+		fixture.write(
+			fixture.options.manifest,
+			JSON.stringify(
+				fixture.modules.server.buildCaptureManifestDocument({
+					...manifest,
+					entries: Object.fromEntries(
+						Object.entries(manifest.entries).map(([key, entry]) =>
+							key !== 'pages/mail-screen--light-390.png'
+								? [key, entry]
+								: [key, { ...entry, part: 'obsolete' }],
+						),
+					),
+				}),
+			),
+		)
+	},
+})
+
+/** Applies one stale-classification mutation from `STALE_CHANGES` to a fixture workspace. */
+export function applyStaleChange(
+	fixture: IntegrityFixture,
+	change: (typeof STALE_CHANGES)[number]['change'],
+): void {
+	STALE_APPLIERS[change](fixture)
+}
 
 /** Pairs each producer fault with the refusal text the engine must raise for it. */
 export const FIXTURE_FAULT_MESSAGES: Readonly<Record<FixtureFault, string>> = Object.freeze({
@@ -6060,4 +6131,209 @@ export function buildCaptureRacingScopes(
 			return scopes.includes(value)
 		},
 	})
+}
+
+/** Lists every lifecycle state of the `CaptureInvocation` verification model. */
+export const INVOCATION_STATES = Object.freeze([
+	'idle',
+	'claimed',
+	'running',
+	'interrupted',
+	'retained',
+	'released',
+] as const)
+
+/** Names one `CaptureInvocation` lifecycle state. */
+export type InvocationState = (typeof INVOCATION_STATES)[number]
+
+/** Lists every lifecycle event of the `CaptureInvocation` verification model. */
+export const INVOCATION_EVENTS = Object.freeze([
+	'prepare',
+	'publish',
+	'spawn',
+	'complete',
+	'interrupt',
+	'release',
+] as const)
+
+/** Names one `CaptureInvocation` lifecycle event. */
+export type InvocationEvent = (typeof INVOCATION_EVENTS)[number]
+
+/** Lists the guard combinations evaluated across every `(state, event)` cell. */
+export const INVOCATION_GUARDS: readonly MatrixSubject[] = Object.freeze([
+	{ unconfirmed: false },
+	{ unconfirmed: true },
+])
+
+/** Lists the complete 64-subject truth table for freshness classification. */
+export const FRESHNESS_SUBJECTS: readonly MatrixSubject[] = buildMatrixSubjects({
+	duplicate: [false, true],
+	orphan: [false, true],
+	missing: [false, true],
+	unstamped: [false, true],
+	staleShared: [false, true],
+	staleOwn: [false, true],
+})
+
+/**
+ * Evaluates all 64 finding combinations against `resolveCaptureStatus` and `CAPTURE_STATUS_RECOVERIES`.
+ */
+export function buildFreshnessCases(
+	resolveStatus: (findings: readonly CaptureStatus[]) => CaptureStatus,
+	recoveries: Readonly<Record<CaptureStatus, 'capture' | undefined>>,
+): readonly MatrixCase[] {
+	return FRESHNESS_SUBJECTS.map((subject, index) => {
+		const findings: CaptureStatus[] = [
+			...(subject.duplicate === true ? (['duplicate'] as const) : []),
+			...(subject.orphan === true ? (['orphan'] as const) : []),
+			...(subject.missing === true ? (['missing'] as const) : []),
+			...(subject.unstamped === true ? (['unstamped'] as const) : []),
+			...(subject.staleShared === true ? (['stale-shared'] as const) : []),
+			...(subject.staleOwn === true ? (['stale-own'] as const) : []),
+		]
+		const status = resolveStatus(findings)
+		return {
+			label: `freshness-${String(index)}-${status}`,
+			subject,
+			observed: {
+				status,
+				recovery: recoveries[status] ?? 'absent',
+			},
+		}
+	})
+}
+
+/** Carries a live `CaptureInvocation` and its scratch fixture through one state scenario. */
+export interface InvocationScenarioContext {
+	readonly fixture: InvocationFixture
+	readonly invocation: CaptureInvocation
+	readonly confirmed: AbortController
+	childRun?: Promise<CaptureExecutionResult>
+}
+
+/**
+ * Builds live `StateScenario` proofs driving real `CaptureInvocation` instances across transitions.
+ */
+export function buildInvocationScenarios(
+	modules: CaptureFixtureModules,
+): ReadonlyArray<StateScenario<InvocationState, InvocationEvent, InvocationScenarioContext>> {
+	const outputEntry = resolve(import.meta.dirname, 'fixtures/capture/Output.ts')
+	return [
+		{
+			transition: {
+				name: 'idle prepare to claimed',
+				from: 'idle',
+				event: 'prepare',
+				to: 'claimed',
+			},
+			arrange: () => {},
+			act: ({ invocation }) => {
+				invocation.prepare()
+			},
+			assert: ({ fixture, invocation }) => {
+				if (!fixture.scratch.has(`${RUNNER_REQUESTS}/${modules.server.CAPTURE_OWNER_FILE}`))
+					throw new Error('Expected ownership marker after prepare')
+				if (invocation.interrupted) throw new Error('Expected non-interrupted invocation')
+			},
+		},
+		{
+			transition: {
+				name: 'claimed release to released',
+				from: 'claimed',
+				event: 'release',
+				to: 'released',
+			},
+			arrange: ({ invocation }) => {
+				invocation.prepare()
+			},
+			act: async ({ invocation }) => {
+				await invocation.release()
+			},
+			assert: ({ fixture }) => {
+				if (fixture.scratch.has(`${RUNNER_REQUESTS}/${modules.server.CAPTURE_OWNER_FILE}`))
+					throw new Error('Expected ownership marker removed on release')
+			},
+		},
+		{
+			transition: {
+				name: 'claimed spawn and complete back to claimed',
+				from: 'running',
+				event: 'complete',
+				to: 'claimed',
+			},
+			arrange: ({ invocation }) => {
+				invocation.prepare()
+			},
+			act: async ({ invocation }) => {
+				const result = await invocation.spawn(
+					[resolve(import.meta.dirname, 'fixtures/capture/Reporter.ts')],
+					resolve(invocation.directory, 'reporter.log'),
+					false,
+				)
+				if (result.code !== 0)
+					throw new Error(`Expected clean child exit, got ${String(result.code)}`)
+			},
+			assert: ({ fixture, invocation }) => {
+				if (!fixture.scratch.has(`${RUNNER_REQUESTS}/${modules.server.CAPTURE_OWNER_FILE}`))
+					throw new Error('Expected ownership marker retained while claimed')
+				if (invocation.interrupted) throw new Error('Expected non-interrupted invocation')
+			},
+		},
+		{
+			transition: {
+				name: 'claimed interrupt to interrupted',
+				from: 'claimed',
+				event: 'interrupt',
+				to: 'interrupted',
+			},
+			arrange: ({ invocation }) => {
+				invocation.attach()
+				invocation.prepare()
+			},
+			act: () => {
+				process.emit('SIGINT')
+			},
+			assert: async ({ invocation }) => {
+				if (!invocation.interrupted) throw new Error('Expected invocation interrupted after SIGINT')
+				await invocation.release()
+			},
+		},
+		{
+			transition: {
+				name: 'running release with unconfirmed child to retained then released',
+				from: 'retained',
+				event: 'release',
+				to: 'released',
+			},
+			arrange: async (context) => {
+				const { fixture, confirmed } = context
+				const unconfirmed = fixture.next({
+					terminate: async (child) => (confirmed.signal.aborted ? await child.stop() : false),
+				})
+				unconfirmed.prepare()
+				const running = unconfirmed.spawn(
+					[outputEntry],
+					resolve(unconfirmed.directory, 'retained.log'),
+					false,
+				)
+				await waitForCondition('the unconfirmed scenario child is ready', () =>
+					fixture.stdout.join('').includes('ready'),
+				)
+				await unconfirmed.release().catch(() => undefined)
+				if (!fixture.scratch.has(`${RUNNER_REQUESTS}/${modules.server.CAPTURE_OWNER_FILE}`))
+					throw new Error('Expected ownership marker retained when child unconfirmed')
+				context.childRun = running
+				Object.assign(context, { invocation: unconfirmed })
+			},
+			act: async ({ invocation, confirmed, childRun }) => {
+				confirmed.abort()
+				await invocation.release()
+				await childRun
+			},
+			assert: ({ fixture }) => {
+				if (fixture.scratch.has(`${RUNNER_REQUESTS}/${modules.server.CAPTURE_OWNER_FILE}`))
+					throw new Error('Expected ownership marker removed after confirmed retry release')
+			},
+		},
+	]
 }

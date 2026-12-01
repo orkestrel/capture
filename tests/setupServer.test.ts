@@ -21,7 +21,9 @@ import {
 	captureError,
 	createHostileValues,
 	createRecorder,
+	executeScenarios,
 	requireValue,
+	retryUntil,
 	waitForCondition,
 	waitForAbort,
 	waitForDelay,
@@ -40,7 +42,12 @@ import {
 } from '@src/server'
 import { describe, expect, it } from 'vitest'
 import { CONSUMER_DIRECTORY, CONSUMER_SOURCES } from './fixtures/capture/consumer/constants.js'
-import { FIXTURE_HASH, createDeclarationFixture, createRequestFixture } from './setup.js'
+import {
+	createReceiptFixture,
+	FIXTURE_HASH,
+	createDeclarationFixture,
+	createRequestFixture,
+} from './setup.js'
 import {
 	CAPTURE_ARMS,
 	CAPTURE_CONSUMER_FIXTURE,
@@ -51,6 +58,7 @@ import {
 	CAPTURE_POPULATION_REFUSALS,
 	CAPTURE_POPULATION_SHARED,
 	CAPTURE_POPULATION_SOURCES,
+	CAPTURE_REAL_WRAPPER,
 	CAPTURE_SCALES,
 	CAPTURE_POPULATION_DIRECTORY,
 	PopulationFixture,
@@ -71,6 +79,9 @@ import {
 	readCaptureWrapperProjects,
 	IntegrityFixture,
 	ComposedFixture,
+	ReaderFixture,
+	InvocationFixture,
+	CaptureThumbnailSequence,
 	CAPTURE_CLOSURE_LAUNCHED,
 	CAPTURE_CLOSURE_REFUSALS,
 	CAPTURE_CLOSURE_STATUSES,
@@ -89,9 +100,70 @@ import {
 	importCaptureBuild,
 	waitForCaptureStatus,
 	stopCaptureTree,
+	stopCaptureGroup,
 	runCaptureOwnershipRace,
 	leaveCaptureTemporary,
+	leaveCaptureUnconfirmed,
+	leaveCaptureSurvivor,
 	countCaptureChildren,
+	applyStaleChange,
+	averageThumbnailPicture,
+	buildCaptureArgumentFaults,
+	buildCaptureComposeRefusals,
+	buildCaptureProgressLines,
+	buildCaptureReaderWriters,
+	buildCaptureSheetArguments,
+	continueCaptureClosure,
+	createCaptureGeometry,
+	createCaptureImportInput,
+	createCaptureLinkFault,
+	createCapturePermanentFault,
+	createCaptureReadFault,
+	createCaptureRealWorkspace,
+	createCaptureTiming,
+	createPngBytes,
+	createThumbnailPicture,
+	describeCaptureClosureSkip,
+	describeCaptureReaderRun,
+	discoverCaptureFixture,
+	editCaptureFreshness,
+	encodeFixtureChunk,
+	encodeFixtureWord,
+	executeCaptureBinary,
+	executeCaptureRealDiscovery,
+	followCaptureClosure,
+	prepareCaptureClosureCell,
+	prepareCaptureClosureState,
+	readCaptureChildModes,
+	readCaptureChildReceipt,
+	readCaptureClosureOutcome,
+	readCaptureFixtureFiles,
+	readCaptureFixtureJSON,
+	readCaptureFixtureStatuses,
+	readCaptureIntegrationStatuses,
+	readCaptureIntegrityReports,
+	readCaptureInvocationId,
+	readCapturePublishedRegistry,
+	readCaptureRecoveries,
+	readCaptureRegistrySummary,
+	readCaptureRunnerStatuses,
+	readCaptureRuns,
+	readCaptureSheetIndex,
+	readCaptureStageRequest,
+	readCaptureTagFilter,
+	readCaptureVariantReceipt,
+	readExitedPid,
+	removeCaptureFixtureFile,
+	resolveCaptureClosurePreludes,
+	resolveCaptureClosureState,
+	startCaptureProgressWriter,
+	startCaptureZombie,
+	startSleeper,
+	stopFixtureChild,
+	throwCaptureBusy,
+	writeCaptureRefusedOutput,
+	buildFreshnessCases,
+	buildInvocationScenarios,
 	BEHAVIOR,
 	BIN_REFUSALS,
 	BOARD,
@@ -151,7 +223,8 @@ import {
 	createCaptureCountedPicture,
 } from './setupServer.js'
 describe('H1 shared infrastructure', () => {
-	it('X7 round 4 stops a real detached fixture and returns false once it has exited', async () => {
+	// X7 round 4
+	it('stops a real detached fixture and returns false once it has exited', async () => {
 		const child = spawn(
 			process.execPath,
 			[resolve(import.meta.dirname, 'fixtures/capture/Sleeper.ts')],
@@ -174,10 +247,11 @@ describe('H1 shared infrastructure', () => {
 			expect(isRunning(pid)).toBe(false)
 			expect(await stopCaptureTree(pid)).toBe(false)
 		} finally {
-			if (isRunning(pid)) await stopCaptureTree(pid)
+			await stopCaptureTree(pid)
 		}
 	})
-	it('X7 round 3 creates an absent scratch parent before constructing an integrity fixture', () => {
+	// X7 round 3
+	it('creates an absent scratch parent before constructing an integrity fixture', () => {
 		const scratch = createScratch({ prefix: 'capture-parent-' })
 		const parent = resolve(scratch.path, 'absent', 'tmp')
 		try {
@@ -193,7 +267,8 @@ describe('H1 shared infrastructure', () => {
 			scratch.destroy()
 		}
 	})
-	it('X7 round 3 waits for a complete status record after a partial JSON write', async () => {
+	// X7 round 3
+	it('waits for a complete status record after a partial JSON write', async () => {
 		const scratch = createScratch({ prefix: 'capture-status-' })
 		const file = scratch.write('status.json', '{')
 		const record = { owner: process.pid, pid: process.pid, published: true }
@@ -207,7 +282,8 @@ describe('H1 shared infrastructure', () => {
 			scratch.destroy()
 		}
 	})
-	it('X7 loads the built CaptureInvocation constructor when the build is current', async () => {
+	// X7
+	it('loads the built CaptureInvocation constructor when the build is current', async () => {
 		const { CaptureInvocation } = await importCaptureBuild()
 		const built = await import(
 			pathToFileURL(resolve(CAPTURE_WORKSPACE_ROOT, 'dist/src/server/index.js')).href
@@ -215,7 +291,8 @@ describe('H1 shared infrastructure', () => {
 		expect(typeof CaptureInvocation).toBe('function')
 		expect(CaptureInvocation).toBe(built.CaptureInvocation)
 	})
-	it('H1w refuses a stale consumer build before creating its workspace', () => {
+	// H1w
+	it('refuses a stale consumer build before creating its workspace', () => {
 		requireCaptureBuild()
 		const built = resolve(CAPTURE_WORKSPACE_ROOT, 'dist/bin/main.js')
 		const original = statSync(built)
@@ -229,8 +306,9 @@ describe('H1 shared infrastructure', () => {
 			utimesSync(built, original.atime, original.mtime)
 		}
 	})
+	// H1w
 	it(
-		'H1w stops a hung consumer tree when its test signal times out',
+		'stops a hung consumer tree when its test signal times out',
 		async () => {
 			const timeout = createTimeout({ ms: 100 })
 			const consumer = new CaptureConsumer(timeout.signal)
@@ -262,8 +340,8 @@ describe('H1 shared infrastructure', () => {
 					)
 					expect(await execution).toMatchObject({ aborted: true })
 				} finally {
-					if (isRunning(parent)) await stopCaptureTree(parent)
-					if (isRunning(pid)) await stopCaptureTree(pid)
+					await stopCaptureTree(parent)
+					await stopCaptureTree(pid)
 				}
 			} finally {
 				await execution.catch(() => undefined)
@@ -273,7 +351,8 @@ describe('H1 shared infrastructure', () => {
 		},
 		FIXTURE_TIMEOUT,
 	)
-	it('H1v refuses a stale process fixture build and accepts a current one', () => {
+	// H1v
+	it('refuses a stale process fixture build and accepts a current one', () => {
 		const scratch = createScratch({ prefix: 'capture-build-age-' })
 		try {
 			expect(() => requireCaptureBuild(scratch.path)).toThrow('npm run build')
@@ -288,8 +367,9 @@ describe('H1 shared infrastructure', () => {
 			scratch.destroy()
 		}
 	})
+	// H1s
 	it(
-		'H1s collects every claim and waits for all real contenders to exit',
+		'collects every claim and waits for all real contenders to exit',
 		async () => {
 			const scratch = createScratch({ prefix: 'capture-race-helper-' })
 			try {
@@ -1705,16 +1785,18 @@ describe('registry and executable fixtures', () => {
 	})
 })
 
-it('reads one named consumer report through LF and CRLF output', () => {
-	for (const ending of ['\n', '\r\n'])
-		expect(
-			readConsumerReport(['child output', 'READER {"issues":[]}', ''].join(ending), 'READER'),
-		).toEqual({ issues: [] })
-})
+describe('readConsumerReport', () => {
+	it('reads one named consumer report through LF and CRLF output', () => {
+		for (const ending of ['\n', '\r\n'])
+			expect(
+				readConsumerReport(['child output', 'READER {"issues":[]}', ''].join(ending), 'READER'),
+			).toEqual({ issues: [] })
+	})
 
-it('refuses missing, malformed, and non-record consumer reports', () => {
-	for (const text of ['', 'READER {', 'READER []', 'OTHER {}'])
-		expect(() => readConsumerReport(text, 'READER')).toThrow('Missing READER report')
+	it('refuses missing, malformed, and non-record consumer reports', () => {
+		for (const text of ['', 'READER {', 'READER []', 'OTHER {}'])
+			expect(() => readConsumerReport(text, 'READER')).toThrow('Missing READER report')
+	})
 })
 
 describe('buildPopulationCases', () => {
@@ -2138,5 +2220,365 @@ describe('renderCapturePass', () => {
 
 	it('refuses a pass the phase reader refuses', () => {
 		expect(() => renderCapturePass([])).toThrow('A pass with no command is no reading')
+	})
+})
+
+describe('image and byte fixture helpers', () => {
+	it('builds deterministic thumbnail pictures, geometry, and sequence samples', () => {
+		const sequence = new CaptureThumbnailSequence()
+		expect(sequence.next().done).toBe(false)
+		const thumb = createThumbnailPicture('rule', 18, 18)
+		expect([thumb.width, thumb.height, thumb.pixels.length]).toEqual([18, 18, 18 * 18 * 3])
+		const averaged = averageThumbnailPicture(thumb, 9, 400)
+		expect([averaged.width, averaged.height]).toEqual([2, 2])
+		expect(createCaptureGeometry(5, 7)).toEqual({ width: 5, height: 7, pixels: new Uint8Array(0) })
+		expect(buildCaptureComposeRefusals({ side: 100, pixels: 10_000 }).length).toBeGreaterThan(0)
+	})
+
+	it('encodes PNG words, chunks, and split scanline bytes that decode back cleanly', () => {
+		const word = encodeFixtureWord(0x01020304)
+		expect([...word]).toEqual([1, 2, 3, 4])
+		const chunk = encodeFixtureChunk('tEXt', Buffer.from('ok'))
+		expect(chunk.subarray(4, 8).toString('latin1')).toBe('tEXt')
+		const png = createPngBytes({ width: 1, height: 1, rows: [[0, 11, 22, 33]], split: true })
+		expect([...decodeCapturePicture(png).pixels]).toEqual([11, 22, 33])
+	})
+
+	it('builds inert timing records and progress JSONL lines', () => {
+		const timing = createCaptureTiming(['registry'], 100, [[10, 'pid=1']], 0)
+		expect(timing.evidence).toBe('')
+		const lines = buildCaptureProgressLines(77)
+		expect(lines).toHaveLength(8)
+		expect(parseJSON(lines[0] ?? '')).toMatchObject({ event: 'init', pid: 77 })
+	})
+})
+
+describe('fault and argument fixture builders', () => {
+	it('builds read, permanent, link, busy, and output-refusal faults', () => {
+		const scratch = createScratch({ prefix: 'capture-setup-faults-' })
+		try {
+			const file = scratch.write('a.txt', 'hello')
+			const readCalls: string[] = []
+			const inactive = new AbortController()
+			const reader = createCaptureReadFault('read', 'EACCES', readCalls, inactive.signal)
+			expect(() => reader(file)).toThrow('EACCES')
+			expect(reader(file)).toBe('hello')
+
+			const permCalls: string[] = []
+			expect(() => createCapturePermanentFault(permCalls, 'ENOSPC')()).toThrow('ENOSPC')
+			expect(permCalls).toEqual(['ENOSPC'])
+
+			const linkCalls: string[] = []
+			const linker = createCaptureLinkFault('read', 'EBUSY', linkCalls)
+			expect(() => linker(file)).toThrow('EBUSY')
+			expect(linker(file)).toBe('hello')
+
+			expect(() => throwCaptureBusy()).toThrow('busy')
+			expect(buildCaptureArgumentFaults(server).length).toBe(3)
+			expect(createCaptureImportInput(createReceiptFixture(), { ok: true }).outcome.code).toBe(0)
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('parses runner, reader, and closure output helpers cleanly', () => {
+		const stdout: string[] = []
+		const stderr: string[] = []
+		const writers = buildCaptureReaderWriters(
+			{ root: '.', config: 'a', journeys: 'b', selection: { selector: 'all', variants: [] } },
+			stdout,
+			stderr,
+		)
+		writers.stdout?.('out')
+		writers.stderr?.('err')
+		expect([stdout, stderr]).toEqual([['out'], ['err']])
+		expect(buildCaptureSheetArguments('contact-sheets', 's')).toEqual(['--output', 'tmp/s'])
+		expect(buildCaptureSheetArguments('preflight', 's')).toEqual([])
+		expect(describeCaptureReaderRun({ status: 1, stdout: 'a', stderr: 'b' })).toEqual({
+			code: 1,
+			failure: 'ab',
+		})
+		const id = '11111111-1111-4111-8111-111111111111'
+		expect(readCaptureInvocationId(`runs/${id}/selected.json`)).toBe(id)
+		expect(readCaptureTagFilter(['--tags-filter', 'owner:pages'])).toBe('owner:pages')
+		expect(readCaptureRecoveries({ code: 1, stdout: 'NEXT a\n', stderr: 'NEXT b\n' })).toEqual({
+			code: 1,
+			stdout: ['NEXT a'],
+			stderr: ['NEXT b'],
+		})
+		expect(readCaptureIntegrityReports('INTEGRITY {"a":1}\n')).toEqual([{ a: 1 }])
+		expect(
+			readCaptureIntegrationStatuses('INTEGRITY {"entries":[{"status":"missing"}]}\n'),
+		).toEqual(['missing'])
+		expect(readCaptureRunnerStatuses('INTEGRITY {"entries":[{"status":"current"}]}\n')).toEqual([
+			'current',
+		])
+		expect(readCaptureRegistrySummary('REGISTRY {"entries":2}\n')).toEqual({ entries: 2 })
+		expect(
+			describeCaptureClosureSkip({
+				condition: 'failed child',
+				root: 'primary',
+				flag: 'none',
+				command: 'stale',
+			}),
+		).toBe('stale starts no stage child')
+		expect(resolveCaptureClosureState('absent registry', 'primary')).toBe('empty')
+		expect(
+			resolveCaptureClosurePreludes({
+				condition: 'stale-own',
+				root: 'primary',
+				flag: 'none',
+				command: 'stale',
+			}),
+		).toEqual([{ command: 'capture', argv: ['all'] }])
+	})
+})
+
+describe('workspace, process, and closure fixtures', { timeout: FIXTURE_TIMEOUT }, () => {
+	it('drives integrity stale mutations, producer, discovery, and child mode logs', async () => {
+		const fixture = await IntegrityFixture.current({ core, server })
+		try {
+			expect(readCaptureFixtureJSON(fixture, fixture.options.registry)).toBeDefined()
+			expect(
+				await readCaptureFixtureStatuses(fixture, {
+					selector: 'pages:mail',
+					variants: ['light-390'],
+				}),
+			).toEqual(['current', 'current', 'current'])
+			applyStaleChange(fixture, 'own-bytes')
+			expect(
+				await readCaptureFixtureStatuses(fixture, {
+					selector: 'pages:mail',
+					variants: ['light-390'],
+				}),
+			).toEqual(['stale-own', 'stale-own', 'stale-own'])
+
+			const transport = writeCaptureTransport(fixture, createRequestFixture)
+			expect(transport.code).toBe(0)
+			expect(Array.isArray(readCaptureChildModes(fixture))).toBe(true)
+
+			const prodScratch = createScratch({ prefix: 'capture-prod-' })
+			try {
+				const prepared = prepareCaptureProducer(prodScratch, 'journey', createRequestFixture)
+				expect(prepared.args[0]).toContain('--outputFile.json=')
+				expect(launchCaptureProducer(prodScratch, {}, ['run']).status).not.toBeNull()
+				const configPath = prepareCaptureDiscovery(prodScratch)
+				expect(launchCaptureDiscovery(prodScratch, configPath).status).toBe(0)
+				expect(readCaptureDiscoveryAnswer(prodScratch)).toBeDefined()
+				expect(readCaptureWrapperProjects('export default {"ok":true}')).toEqual({ ok: true })
+			} finally {
+				prodScratch.destroy()
+			}
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('drives ReaderFixture, sheet index reading, and real discovery workspaces', async () => {
+		const reader = new ReaderFixture({ core, server })
+		try {
+			reader.seed()
+			await reader.capture({ selector: 'pages:mail', picture: true })
+			const sheets = await reader.run('contact-sheets', [
+				'pages:mail',
+				'--variant',
+				'light-390',
+				'--output',
+				'tmp/setup-sheets',
+			])
+			expect(sheets.status).toBe(0)
+			expect(Array.isArray(readCaptureSheetIndex(reader, 'tmp/setup-sheets').sheets)).toBe(true)
+		} finally {
+			reader.destroy()
+		}
+
+		requireCaptureBuild()
+		const realScratch = createCaptureRealWorkspace(CAPTURE_REAL_WRAPPER)
+		try {
+			expect(readCaptureFixtureFiles(realScratch.path, 'specs')).toEqual([
+				'sentinel.test.ts',
+				'setup.ts',
+			])
+			const real = await executeCaptureRealDiscovery(
+				server.createCaptureRunner,
+				realScratch.path,
+				[],
+			)
+			expect(real.code).toBe(64)
+		} finally {
+			realScratch.destroy()
+		}
+	})
+
+	it('drives InvocationFixture, process lifecycle helpers, and progress writer', async () => {
+		const invFixture = new InvocationFixture({ core, server })
+		try {
+			expect(() => writeCaptureRefusedOutput(invFixture, 'pid=1\n')).not.toThrow()
+			expect(() => writeCaptureRefusedOutput(invFixture, 'other')).toThrow('writer refused')
+			const dead = await readExitedPid()
+			expect(isRunning(dead)).toBe(false)
+			const sleeper = await startSleeper()
+			expect(sleeper.pid).toBeDefined()
+			await stopFixtureChild(sleeper)
+			const groupTarget = await startSleeper()
+			try {
+				expect(stopCaptureGroup(requireValue(groupTarget.pid, 'Missing sleeper pid'))).toBe(true)
+			} finally {
+				await stopFixtureChild(groupTarget).catch(() => undefined)
+			}
+			expect(typeof stopCaptureGroup(dead)).toBe('boolean')
+
+			const writerScratch = createScratch({ prefix: 'capture-writer-' })
+			try {
+				const { writer, pid } = await startCaptureProgressWriter(writerScratch, 'progress.jsonl')
+				expect(isRunning(pid)).toBe(true)
+				await stopCaptureTree(pid)
+				await stopFixtureChild(writer).catch(() => undefined)
+			} finally {
+				writerScratch.destroy()
+			}
+
+			const unconfirmedScratch = createScratch({ prefix: 'capture-unconfirmed-' })
+			const unconfirmed = await leaveCaptureUnconfirmed(unconfirmedScratch.path, RUNNER_REQUESTS)
+			try {
+				await stopCaptureTree(unconfirmed.pid)
+			} finally {
+				await retryUntil(
+					'release unconfirmed scratch',
+					() => unconfirmedScratch.destroy(),
+					() => true,
+					{ budget: 5_000 },
+				)
+			}
+
+			const survivorScratch = createScratch({ prefix: 'capture-survivor-' })
+			const survivor = await leaveCaptureSurvivor(survivorScratch.path, RUNNER_REQUESTS)
+			try {
+				await stopCaptureTree(survivor.pid)
+			} finally {
+				await retryUntil(
+					'release survivor scratch',
+					() => survivorScratch.destroy(),
+					() => true,
+					{ budget: 5_000 },
+				)
+			}
+		} finally {
+			invFixture.destroy()
+		}
+	})
+
+	it.skipIf(!existsSync('/proc/self/stat'))(
+		'starts and reaps a real Linux zombie holder',
+		async () => {
+			const zombie = await startCaptureZombie()
+			expect(zombie.pid).toBeGreaterThan(0)
+			await stopFixtureChild(zombie.holder)
+		},
+	)
+
+	it('drives ComposedFixture helpers, binary runner, and closure state builders', async () => {
+		const composed = new ComposedFixture({ core, server })
+		try {
+			expect(readCaptureRuns(composed.root, composed.requests)).toEqual([])
+			const refresh = await composed.refresh()
+			expect(refresh.code).toBe(0)
+			const registry = readCapturePublishedRegistry(composed)
+			expect(readCaptureVariantReceipt(registry, 'light-390').variant).toBe('light-390')
+			const run = await composed.run('journey', ['pages:mail', '--variant', 'light-390'])
+			expect(run.code).toBe(0)
+			expect(readCaptureStageRequest(composed, run.stdout, 'selected', 'light-390')?.command).toBe(
+				'journey',
+			)
+			expect(readCaptureChildReceipt(composed)).toBeDefined()
+			editCaptureFreshness(composed, 'stale-own')
+			removeCaptureFixtureFile(composed, 'receipt.json')
+
+			const discovered = await discoverCaptureFixture(composed)
+			expect(discovered.description).toBeDefined()
+			const binRun = executeCaptureBinary(composed, ['stale', 'pages:mail'])
+			expect(binRun.status).toBe(64)
+
+			const cellWorkspace = prepareCaptureClosureState(
+				new ComposedFixture({ core, server }),
+				'empty',
+			)
+			try {
+				const outcome = readCaptureClosureOutcome(
+					{ core, server },
+					await cellWorkspace.run('stale', ['pages:mail']),
+				)
+				expect(outcome.code).toBe(1)
+				const followed = await followCaptureClosure(cellWorkspace, outcome.next, 0)
+				expect(Array.isArray(followed)).toBe(true)
+			} finally {
+				cellWorkspace.destroy()
+			}
+			const seededCell = await prepareCaptureClosureCell(
+				prepareCaptureClosureState(new ComposedFixture({ core, server }), 'seeded'),
+				{
+					title: 'absent registry cell',
+					condition: 'absent registry',
+					root: 'primary',
+					flag: 'none',
+					command: 'stale',
+					argv: ['pages:mail'],
+					state: 'empty',
+					preludes: [],
+				},
+			)
+			try {
+				const trace = await continueCaptureClosure(
+					seededCell,
+					{
+						title: 'seeded cell',
+						condition: 'absent registry',
+						root: 'primary',
+						flag: 'none',
+						command: 'stale',
+						argv: ['pages:mail'],
+						state: 'empty',
+						preludes: [],
+					},
+					[],
+					{},
+				)
+				expect(trace.steps.length).toBeGreaterThan(0)
+			} finally {
+				seededCell.destroy()
+			}
+		} finally {
+			composed.destroy()
+		}
+	})
+})
+
+describe('matrix fixture builders', { timeout: FIXTURE_TIMEOUT }, () => {
+	it('builds all 64 freshness truth-table cases from the status precedence helper', () => {
+		const cases = buildFreshnessCases(core.resolveCaptureStatus, server.CAPTURE_STATUS_RECOVERIES)
+		expect(cases).toHaveLength(64)
+		expect(cases[0]?.observed.status).toBe('current')
+		expect(cases[0]?.observed.recovery).toBe('absent')
+		expect(cases[63]?.observed.status).toBe('duplicate')
+		expect(cases[63]?.observed.recovery).toBe('absent')
+	})
+
+	it('builds and executes real CaptureInvocation transition scenarios', async () => {
+		const scenarios = buildInvocationScenarios({ core, server })
+		expect(scenarios).toHaveLength(5)
+		const fixtures: InvocationFixture[] = []
+		try {
+			await executeScenarios(scenarios, () => {
+				const fixture = new InvocationFixture({ core, server })
+				fixtures.push(fixture)
+				return {
+					fixture,
+					invocation: fixture.next(),
+					confirmed: new AbortController(),
+				}
+			})
+		} finally {
+			for (const fixture of fixtures) fixture.destroy()
+		}
 	})
 })

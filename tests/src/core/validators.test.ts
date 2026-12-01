@@ -42,15 +42,15 @@ describe('capture guards', () => {
 		expect(isCaptureRun(createRunFixture({ identity, request }))).toBe(true)
 		expect(isCaptureRequest({ ...request, stage: '../selected' })).toBe(false)
 	})
-	it.each(CAPTURE_GUARD_CASES)('%s accepts its positive control', (_name, guard, positive) => {
+	it.each(CAPTURE_GUARD_CASES)('accepts its positive control with %s', (_name, guard, positive) => {
 		expect(guard(positive)).toBe(true)
 	})
 
-	for (const [name, guard, , negatives] of CAPTURE_GUARD_CASES) {
-		it.each(negatives)(`${name} refuses %s`, (_label, value) => {
+	describe.for(CAPTURE_GUARD_CASES)('%s refusals', ([_name, guard, _positive, negatives]) => {
+		it.each(negatives)('refuses %s', (_label, value) => {
 			expect(guard(value)).toBe(false)
 		})
-	}
+	})
 
 	it('accepts an expanded manifest with and without collection receipts and refuses a malformed one', () => {
 		expect(isCaptureExpandedManifest(createManifestFixture())).toBe(true)
@@ -268,7 +268,7 @@ describe('capture guard totality', () => {
 		expect(failures.length).toBeGreaterThan(0)
 	})
 
-	it.each(guards)('%s stays total and refuses every hostile value', (_name, guard) => {
+	it.each(guards)('stays total and refuses every hostile value in %s', (_name, guard) => {
 		for (const value of hostile) {
 			expect(guard(value)).toBe(false)
 		}
