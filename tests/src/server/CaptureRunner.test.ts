@@ -339,7 +339,6 @@ describe('CaptureRunner', { timeout: FIXTURE_TIMEOUT }, () => {
 				expect({
 					code: run.code,
 					stdout: run.stdout.replaceAll(/^pid=\d+$/gmu, 'pid=CHILD'),
-					stderr: run.stderr,
 				}).toEqual({
 					code: 1,
 					stdout: [
@@ -350,8 +349,14 @@ describe('CaptureRunner', { timeout: FIXTURE_TIMEOUT }, () => {
 						`NEXT capture ${name} pages:mail --config '${base.config}'`,
 						'',
 					].join('\n'),
-					stderr: `Capture stage child did not exit successfully\nExecution stopped after stages: ${stage}; no later stage ran.\n`,
 				})
+				expect(run.stderr).toContain(`[stage ${stage}] starting `)
+				expect(run.stderr).toContain(`[stage ${stage}] failed `)
+				expect(run.stderr).toContain(
+					`Capture stage child did not exit successfully\nExecution stopped after stages: ${stage}; no later stage ran.\n`,
+				)
+				expect(run.stderr).not.toContain('\r')
+				expect(run.stderr).not.toContain('\x1b')
 			})
 
 			it('exits 1 when no requested project held applicable work', async () => {
@@ -1708,7 +1713,11 @@ describe('CaptureRunner', { timeout: FIXTURE_TIMEOUT }, () => {
 						stderr: [`NEXT capture ${CAPTURE_COMMAND_NAMES[command]} pages:mail ${config}`],
 					})
 					// The rerun meets no refusal: a frames or journey run passes, and stale prints its report.
-					expect((await fixture.run(command, ['pages:mail'])).stderr).toBe('')
+					const rerun = await fixture.run(command, ['pages:mail'])
+					expect(readCaptureRecoveries(rerun).stderr).toEqual([])
+					expect(command === 'stale' ? rerun.stderr === '' : rerun.stderr.includes('[stage ')).toBe(
+						true,
+					)
 				} finally {
 					fixture.destroy()
 				}
@@ -1960,10 +1969,13 @@ describe('CaptureRunner', { timeout: FIXTURE_TIMEOUT }, () => {
 					},
 					stderr: (text) => stderr.push(text),
 				}).execute()
-				expect({ code, stderr: stderr.join('') }).toEqual({
-					code: 1,
-					stderr: `Registry version 1 at ${registry} ${version}. Remove ${registry}, ${manifest}, and ${lookups}, ${refresh}\nExecution stopped after stages: selected; no later stage ran.\n`,
-				})
+				expect(code).toBe(1)
+				expect(stderr.join('')).toContain(
+					'[stage selected] completed projects=journey:light-1280; owners=examples:board',
+				)
+				expect(stderr.join('')).toContain(
+					`Registry version 1 at ${registry} ${version}. Remove ${registry}, ${manifest}, and ${lookups}, ${refresh}\nExecution stopped after stages: selected; no later stage ran.\n`,
+				)
 				expect(fixture.stages.map((request) => request.selector)).toEqual(['examples:board'])
 				expect(stdout.join('')).toContain(
 					'STAGES {"selector":"pages:mail","run":[],"passed":[],"failed":[],"notrun":["selected"],"reason":"refused before execution"}\n',
@@ -1973,6 +1985,68 @@ describe('CaptureRunner', { timeout: FIXTURE_TIMEOUT }, () => {
 				expect(
 					readCaptureRecoveries({ code, stdout: stdout.join(''), stderr: stderr.join('') }),
 				).toEqual({ code: 1, stdout: [], stderr: [] })
+			} finally {
+				fixture.destroy()
+			}
+		})
+
+		it('narrates stage lifecycle and registry verification counts to stderr in line mode and writes nothing in silent mode', async () => {
+			const fixture = new ComposedFixture({ core, server })
+			try {
+				fixture.seed({ variants: ['light-390'] })
+				const lineStderr: string[] = []
+				const lineStdout: string[] = []
+				const lineCode = await createCaptureRunner({
+					command: 'journey',
+					root: fixture.root,
+					config: fixture.config,
+					requests: fixture.requests,
+					argv: ['pages:mail', '--variant', 'light-390'],
+					stdout: (text) => lineStdout.push(text),
+					stderr: (text) => lineStderr.push(text),
+				}).execute()
+				expect(lineCode).toBe(0)
+				const narration = lineStderr.join('')
+				expect(narration).toContain(
+					'[stage selected] starting projects=journey:light-390; owners=pages:mail',
+				)
+				expect(narration).toContain(
+					'[stage selected] completed projects=journey:light-390; owners=pages:mail',
+				)
+				expect(narration).toContain('[registry] verified ')
+				expect(narration).not.toContain('\r')
+				expect(narration).not.toContain('\x1b')
+				expect(lineStdout.join('')).toContain('STAGES ')
+
+				const silentStderr: string[] = []
+				const silentCode = await createCaptureRunner({
+					command: 'journey',
+					root: fixture.root,
+					config: fixture.config,
+					requests: fixture.requests,
+					argv: ['pages:mail', '--variant', 'light-390'],
+					stdout: () => undefined,
+					stderr: (text) => silentStderr.push(text),
+					progress: 'silent',
+				}).execute()
+				expect(silentCode).toBe(0)
+				expect(silentStderr).toEqual([])
+
+				const ttyStderr: string[] = []
+				const ttyCode = await createCaptureRunner({
+					command: 'journey',
+					root: fixture.root,
+					config: fixture.config,
+					requests: fixture.requests,
+					argv: ['pages:mail', '--variant', 'light-390'],
+					stdout: () => undefined,
+					stderr: (text) => ttyStderr.push(text),
+					tty: true,
+					columns: 80,
+					environment: { NO_COLOR: '1' },
+				}).execute()
+				expect(ttyCode).toBe(0)
+				expect(ttyStderr.join('')).toContain('[stage selected] completed')
 			} finally {
 				fixture.destroy()
 			}

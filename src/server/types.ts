@@ -1,6 +1,11 @@
 import type { ParseArgsOptionsConfig, parseArgs } from 'node:util'
 import type { DuplexInterface } from '@orkestrel/process'
-import type { ProgressPluginInterface, ProgressRun } from '@orkestrel/test/server'
+import type {
+	ProgressDisplayMode,
+	ProgressEvent,
+	ProgressPluginInterface,
+	ProgressRun,
+} from '@orkestrel/test/server'
 import type {
 	CAPTURE_VERSION,
 	CaptureCollectionReceipt,
@@ -691,6 +696,10 @@ export interface CaptureCLIOptions {
 	readonly root?: string
 	readonly stdout?: CaptureWriteHandler
 	readonly stderr?: CaptureWriteHandler
+	readonly progress?: ProgressDisplayMode
+	readonly environment?: Readonly<Record<string, string | undefined>>
+	readonly tty?: boolean
+	readonly columns?: number
 }
 
 /**
@@ -1092,6 +1101,128 @@ export interface CaptureProgress {
 }
 
 /**
+ * Carries parsed `capture progress` command-line options.
+ *
+ * @example
+ * ```ts
+ * const parsed: CaptureProgressArguments = { follow: true, json: false, interval: 250 }
+ * ```
+ */
+export interface CaptureProgressArguments {
+	readonly follow: boolean
+	readonly json: boolean
+	readonly interval?: number
+}
+
+/**
+ * Holds one active request holder read from the request directory alongside its stage progress path.
+ *
+ * @example
+ * ```ts
+ * const active: CaptureActiveRequest = {
+ * 	holders: [],
+ * 	file: 'tmp/capture/runs/run-1/selected.progress.jsonl',
+ * 	request,
+ * }
+ * ```
+ */
+export interface CaptureActiveRequest {
+	readonly holders: readonly CaptureHolder[]
+	readonly request?: CaptureRequest
+	readonly file?: string
+}
+
+/**
+ * Holds one incremental JSON progress record emitted by `capture progress --follow --json`.
+ *
+ * @example
+ * ```ts
+ * const update: CaptureProgressUpdate = { file: 'tmp/capture/runs/run-1/selected.progress.jsonl', event }
+ * ```
+ */
+export interface CaptureProgressUpdate {
+	readonly file: string
+	readonly stage?: string
+	readonly owner?: string
+	readonly variants?: readonly string[]
+	readonly event?: ProgressEvent
+	readonly run?: ProgressRun
+	readonly interrupted?: boolean
+}
+
+/**
+ * Configures live stderr narration respecting TTY, line, and silent display modes.
+ *
+ * @example
+ * ```ts
+ * const options: CaptureNarratorOptions = { mode: 'line', stream: (text) => process.stderr.write(text) }
+ * ```
+ */
+export interface CaptureNarratorOptions {
+	readonly mode?: ProgressDisplayMode
+	readonly stream?: CaptureWriteHandler
+	readonly environment?: Readonly<Record<string, string | undefined>>
+	readonly columns?: number
+	readonly tty?: boolean
+}
+
+/**
+ * Emits live stage, registry, and sheet progress lines to an interactive terminal or plain line stream.
+ *
+ * @example
+ * ```ts
+ * const narrator: CaptureNarratorInterface = createCaptureNarrator({ mode: 'line' })
+ * narrator.line('[stage selected] starting')
+ * ```
+ */
+export interface CaptureNarratorInterface {
+	readonly mode: Exclude<ProgressDisplayMode, 'auto'>
+	readonly styled: boolean
+	/** Clears any active TTY status line and writes a permanent line terminated by `\n`. */
+	line(text: string): void
+	/** Updates an interactive TTY progress bar, or writes a plain status line in `line` mode. */
+	bar(label: string, current: number, total: number): void
+	/** Clears any active interactive TTY status line without ending output. */
+	clear(): void
+}
+
+/**
+ * Configures an incremental progress follower for `capture progress --follow`.
+ *
+ * @example
+ * ```ts
+ * const options: CaptureFollowerOptions = { root: process.cwd(), requests: 'tmp/capture', json: true }
+ * ```
+ */
+export interface CaptureFollowerOptions {
+	readonly root: string
+	readonly requests: string
+	readonly stdout?: CaptureWriteHandler
+	readonly json?: boolean
+	readonly interval?: number
+	readonly progress?: ProgressDisplayMode
+	readonly environment?: Readonly<Record<string, string | undefined>>
+	readonly tty?: boolean
+	readonly columns?: number
+	readonly alive?: (pid: number) => boolean | undefined
+	readonly signal?: AbortSignal
+}
+
+/**
+ * Follows the active or newest stage `.progress.jsonl` incrementally until stage `end` arrives and no request holder remains.
+ *
+ * @example
+ * ```ts
+ * const follower: CaptureFollowerInterface = createCaptureFollower({ root: process.cwd(), requests: 'tmp/capture' })
+ * const exit = await follower.follow()
+ * ```
+ */
+export interface CaptureFollowerInterface {
+	/** Streams live events or JSON updates and resolves to exit `0` when the active stage settles. */
+	follow(): Promise<number>
+}
+
+/**
  * Configures one discovery: the workspace, the wrapper, the invocation that owns the child, and its bounds.
  *
  * @remarks
@@ -1402,7 +1533,7 @@ export interface CaptureInvocationInterface {
 	launched(log: string): boolean
 
 	/**
-	 * Spawns the Vitest child and tees its output to the host streams and the log.
+	 * Spawns the Vitest child, writes child output to the log, and forwards stderr live.
 	 *
 	 * @param args - The Node argument array, starting with the Vitest entry
 	 * @param log - The absolute path of the file that receives the child's output
@@ -1460,6 +1591,10 @@ export interface CaptureRunnerOptions {
 	readonly stderr?: CaptureWriteHandler
 	readonly integrity?: CaptureIntegrityHandler
 	readonly deadline?: number
+	readonly progress?: ProgressDisplayMode
+	readonly environment?: Readonly<Record<string, string | undefined>>
+	readonly tty?: boolean
+	readonly columns?: number
 }
 
 /**
@@ -1603,6 +1738,10 @@ export interface CaptureReaderOptions {
 	readonly deadline?: number
 	readonly stdout?: CaptureWriteHandler
 	readonly stderr?: CaptureWriteHandler
+	readonly progress?: ProgressDisplayMode
+	readonly environment?: Readonly<Record<string, string | undefined>>
+	readonly tty?: boolean
+	readonly columns?: number
 }
 
 /**
@@ -2063,6 +2202,10 @@ export interface CaptureRegistrarOptions {
 	readonly stdout?: CaptureWriteHandler
 	readonly stderr?: CaptureWriteHandler
 	readonly deadline?: number
+	readonly progress?: ProgressDisplayMode
+	readonly environment?: Readonly<Record<string, string | undefined>>
+	readonly tty?: boolean
+	readonly columns?: number
 }
 
 /**

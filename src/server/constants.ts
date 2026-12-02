@@ -197,7 +197,11 @@ export const CAPTURE_COMMAND_OPTIONS = Object.freeze({
 		bail: Object.freeze({ type: 'boolean', default: true }),
 		mode: Object.freeze({ type: 'string' }),
 	}),
-	progress: Object.freeze({}),
+	progress: Object.freeze({
+		follow: Object.freeze({ type: 'boolean' }),
+		json: Object.freeze({ type: 'boolean' }),
+		interval: Object.freeze({ type: 'string' }),
+	}),
 } as const)
 
 /**
@@ -482,6 +486,24 @@ export const CAPTURE_DISCOVERY = Object.freeze({
 } as const)
 
 /**
+ * Bounds incremental `capture progress --follow` timing defaults (`interval`, `minimum`, `maximum` in
+ * milliseconds), read and line byte caps (`chunkBytes`, `lineBytes`), and progress-bar column width (`barWidth`).
+ *
+ * @example
+ * ```ts
+ * CAPTURE_PROGRESS_FOLLOW.interval // 250
+ * ```
+ */
+export const CAPTURE_PROGRESS_FOLLOW = Object.freeze({
+	interval: 250,
+	minimum: 1,
+	maximum: 60_000,
+	chunkBytes: 65_536,
+	lineBytes: 1_048_576,
+	barWidth: 20,
+} as const)
+
+/**
  * Holds the usage text the executable prints when it is given no subcommand or an unknown one.
  *
  * @example
@@ -500,11 +522,11 @@ export const CAPTURE_USAGE = [
 	'  preflight <selector> [--variant <name>]... [--state <name>] [--case <full name>] [--portfolio <name>] [--mode <name>] [--config <file>] [--journeys <directory>] [--checks <module>]',
 	'  sheets <selector> --output <new directory> [--variant <name>]... [--state <name>] [--case <full name>] [--portfolio <name>] [--mode <name>] [--config <file>] [--journeys <directory>] [--checks <module>]',
 	'  registry [--variant <name>]... [--no-bail] [--mode <name>] [--config <file>]',
-	'  progress',
+	'  progress [--follow] [--json] [--interval <ms>]',
 	'--changed takes one Git ref; HEAD selects uncommitted work. It cannot accompany a selector.',
 	'--plan requires --changed and prints paths and commands after read-only discovery; no execution child starts.',
 	'--no-bail runs every selected case after a failure; by default a stage stops at its first failed case.',
-	'progress prints where the stage that is running, or that ran last, stands, from its progress file.',
+	'progress prints where the stage that is running, or that ran last, stands, from its progress file (--follow streams live events until stage end).',
 	'Only --variant repeats. Every flag except --plan and --no-bail takes one nonempty value, as --flag value or --flag=value; use --flag=-x for a value beginning with a dash. The -- terminator is refused.',
 	'Exit: 0 passed, 1 failed or refused by the evidence, 64 refused usage.',
 ].join('\n')

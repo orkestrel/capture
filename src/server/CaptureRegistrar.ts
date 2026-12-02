@@ -3,6 +3,7 @@ import type {
 	CaptureExecutionResult,
 	CaptureInvocationInterface,
 	CaptureIntegrityOptions,
+	CaptureNarratorInterface,
 	CaptureProject,
 	CaptureReceiptInput,
 	CaptureRegistrarInterface,
@@ -12,7 +13,7 @@ import type {
 } from './types.js'
 import { existsSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { attempt, parseJSON } from '@orkestrel/contract'
+import { attempt, isFailure, parseJSON, settle } from '@orkestrel/contract'
 import {
 	CAPTURE_REGISTRY_FILE,
 	CAPTURE_VERSION,
@@ -28,6 +29,7 @@ import {
 import { CaptureDiscovery } from './CaptureDiscovery.js'
 import { CaptureIntegrity } from './CaptureIntegrity.js'
 import { CaptureInvocation } from './CaptureInvocation.js'
+import { CaptureNarrator } from './CaptureNarrator.js'
 import {
 	CAPTURE_EXIT,
 	CAPTURE_PROGRESS_SUFFIX,
@@ -49,6 +51,8 @@ import {
 	readCaptureManifest,
 	matchesCaptureVersionRefusal,
 	readCaptureRegistryArguments,
+	renderCaptureRegistry,
+	renderCaptureStage,
 	requireCaptureProjects,
 	resolveCaptureRelative,
 	writeCaptureDocument,
@@ -90,6 +94,7 @@ export class CaptureRegistrar implements CaptureRegistrarInterface {
 	readonly #options: CaptureRegistrarOptions
 	readonly #stdout: CaptureWriteHandler
 	readonly #stderr: CaptureWriteHandler
+	readonly #narrator: CaptureNarratorInterface
 
 	/**
 	 * Binds the workspace, the wrapper default, the request directory, and the command line.
@@ -100,6 +105,13 @@ export class CaptureRegistrar implements CaptureRegistrarInterface {
 		this.#options = options
 		this.#stdout = options.stdout ?? process.stdout.write.bind(process.stdout)
 		this.#stderr = options.stderr ?? process.stderr.write.bind(process.stderr)
+		this.#narrator = new CaptureNarrator({
+			...(options.progress === undefined ? {} : { mode: options.progress }),
+			...(options.environment === undefined ? {} : { environment: options.environment }),
+			...(options.stderr === undefined ? {} : { stream: options.stderr }),
+			...(options.tty === undefined ? {} : { tty: options.tty }),
+			...(options.columns === undefined ? {} : { columns: options.columns }),
+		})
 	}
 
 	async execute(): Promise<number> {
@@ -130,6 +142,7 @@ export class CaptureRegistrar implements CaptureRegistrarInterface {
 		} catch (error) {
 			if (resolveCaptureExit(error) === 64)
 				rmSync(invocation.directory, { recursive: true, force: true })
+			this.#narrator.clear()
 			this.#stderr(`${describeCaptureError(error)}\n`)
 			return resolveCaptureExit(error)
 		} finally {
@@ -204,6 +217,9 @@ export class CaptureRegistrar implements CaptureRegistrarInterface {
 		} finally {
 			if (attempt(() => requireCaptureContained(root, path)).success) rmSync(path, { force: true })
 		}
+		this.#narrator.line(
+			renderCaptureRegistry(registry.entries.length, { variants: registry.receipts.length }),
+		)
 		this.#stdout(
 			`${CAPTURE_REGISTRY_LINE} ${JSON.stringify({
 				file: target,
@@ -273,83 +289,107 @@ export class CaptureRegistrar implements CaptureRegistrarInterface {
 			project,
 			before: readCaptureInputs(root, project.inputs),
 		}))
+		const projectNames = selected.map((project) => project.name)
 		const started = Date.now()
 		rmSync(reportFile, { force: true })
 		this.#stdout(
 			`registry ${stage}: ${variants.join(', ')}; all; report=${reportFile}; records=${records}/<variant>.json\n`,
 		)
-		const outcome = await this.#run(invocation, request, log)
-		if (invocation.interrupted)
-			throw new CaptureError('Runner interrupted', { code: 'STAGE', context: { stage, variants } })
-		const subject = `The registry journey for ${variants.join(', ')} in stage ${stage}`
-		if (outcome.code !== 0 || outcome.signal !== null)
-			throw new CaptureError(
-				`${subject} did not exit successfully (${String(outcome.code ?? outcome.signal)})`,
-				{ code: 'STAGE', context: { stage, variants, code: outcome.code, signal: outcome.signal } },
-			)
-		if (!existsSync(reportFile))
-			throw new CaptureError(`${subject} wrote no reporter at ${reportFile}`, {
-				code: 'EVIDENCE',
-				context: { stage, variants },
-			})
-		const text = readFileSync(reportFile, 'utf8')
-		const report = readCaptureReport(parseJSON(text))
-		if (report.start < started || report.end > Date.now())
-			throw new CaptureError('Reporter does not belong to this refresh', { code: 'EVIDENCE' })
-		const file = resolveCaptureRelative(root, reportFile)
-		const digest = computeCaptureHash(text)
-		return snapshots.map(({ project, before }) => {
-			const variant = project.variant
-			const record = `${records}/${variant}.json`
-			if (!existsSync(resolve(root, record)))
+		this.#narrator.line(renderCaptureStage(stage, 'starting', projectNames, 'all'))
+		const ran = await settle(() => this.#run(invocation, request, log))
+		if (isFailure(ran)) {
+			this.#narrator.line(renderCaptureStage(stage, 'failed', projectNames, 'all'))
+			throw ran.error
+		}
+		const outcome = ran.value
+		try {
+			if (invocation.interrupted)
+				throw new CaptureError('Runner interrupted', {
+					code: 'STAGE',
+					context: { stage, variants },
+				})
+			const subject = `The registry journey for ${variants.join(', ')} in stage ${stage}`
+			if (outcome.code !== 0 || outcome.signal !== null)
 				throw new CaptureError(
-					`The registry journey for ${variant} wrote no final record at ${record}`,
+					`${subject} did not exit successfully (${String(outcome.code ?? outcome.signal)})`,
 					{
-						code: 'EVIDENCE',
-						context: { variant },
+						code: 'STAGE',
+						context: { stage, variants, code: outcome.code, signal: outcome.signal },
 					},
 				)
-			const run: unknown = parseJSON(readFileSync(resolve(root, record), 'utf8'))
-			if (
-				!isCaptureRun(run) ||
-				run.request === undefined ||
-				run.variant !== variant ||
-				describeCaptureRequest(run.request) !== describeCaptureRequest(request)
-			)
-				throw new CaptureError(`Invalid or mismatched final record: ${record}`, {
+			if (!existsSync(reportFile))
+				throw new CaptureError(`${subject} wrote no reporter at ${reportFile}`, {
 					code: 'EVIDENCE',
+					context: { stage, variants },
 				})
-			if (Date.parse(run.time) < started || Date.parse(run.time) > report.end)
-				throw new CaptureError('Final record time does not belong to this refresh', {
-					code: 'EVIDENCE',
-				})
-			validateCaptureRun(run, report, project.name)
-			if (!run.complete)
-				throw new CaptureError(
-					`The registry journey for ${variant} was not a complete run; a refresh imports complete runs only`,
-					{ code: 'EVIDENCE', context: { variant } },
+			const text = readFileSync(reportFile, 'utf8')
+			const report = readCaptureReport(parseJSON(text))
+			if (report.start < started || report.end > Date.now())
+				throw new CaptureError('Reporter does not belong to this refresh', { code: 'EVIDENCE' })
+			const file = resolveCaptureRelative(root, reportFile)
+			const digest = computeCaptureHash(text)
+			const receipts = snapshots.map(({ project, before }): CaptureReceiptInput => {
+				const variant = project.variant
+				const record = `${records}/${variant}.json`
+				if (!existsSync(resolve(root, record)))
+					throw new CaptureError(
+						`The registry journey for ${variant} wrote no final record at ${record}`,
+						{
+							code: 'EVIDENCE',
+							context: { variant },
+						},
+					)
+				const run: unknown = parseJSON(readFileSync(resolve(root, record), 'utf8'))
+				if (
+					!isCaptureRun(run) ||
+					run.request === undefined ||
+					run.variant !== variant ||
+					describeCaptureRequest(run.request) !== describeCaptureRequest(request)
 				)
-			if (JSON.stringify(readCaptureInputs(root, project.inputs)) !== JSON.stringify(before))
-				throw new CaptureError('Bounded host inputs or membership changed during the refresh', {
-					code: 'STAGE',
-					context: { variant },
-				})
-			return {
-				receipt: {
-					version: CAPTURE_VERSION,
-					variant,
-					time: run.time,
-					report: { file, digest },
-					inputs: before,
-					declarations: run.declarations,
-					registry: run.registry,
-					complete: run.complete,
-				},
-				report: text,
-				outcome,
-				capped: false,
-			}
-		})
+					throw new CaptureError(`Invalid or mismatched final record: ${record}`, {
+						code: 'EVIDENCE',
+					})
+				if (Date.parse(run.time) < started || Date.parse(run.time) > report.end)
+					throw new CaptureError('Final record time does not belong to this refresh', {
+						code: 'EVIDENCE',
+					})
+				validateCaptureRun(run, report, project.name)
+				if (!run.complete)
+					throw new CaptureError(
+						`The registry journey for ${variant} was not a complete run; a refresh imports complete runs only`,
+						{ code: 'EVIDENCE', context: { variant } },
+					)
+				if (JSON.stringify(readCaptureInputs(root, project.inputs)) !== JSON.stringify(before))
+					throw new CaptureError('Bounded host inputs or membership changed during the refresh', {
+						code: 'STAGE',
+						context: { variant },
+					})
+				return {
+					receipt: {
+						version: CAPTURE_VERSION,
+						variant,
+						time: run.time,
+						report: { file, digest },
+						inputs: before,
+						declarations: run.declarations,
+						registry: run.registry,
+						complete: run.complete,
+					},
+					report: text,
+					outcome,
+					capped: false,
+				}
+			})
+			const count = receipts.reduce(
+				(total, entry) => total + entry.receipt.registry.entries.length,
+				0,
+			)
+			this.#narrator.line(renderCaptureStage(stage, 'completed', projectNames, 'all', count))
+			return receipts
+		} catch (error) {
+			this.#narrator.line(renderCaptureStage(stage, 'failed', projectNames, 'all'))
+			throw error
+		}
 	}
 
 	async #run(

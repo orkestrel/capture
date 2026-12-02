@@ -1,19 +1,14 @@
 import type { CaptureCLIInterface, CaptureCLIOptions, CaptureWriteHandler } from './types.js'
 import { CaptureError, describeCaptureError, isCaptureError } from '@src/core'
+import { CaptureFollower } from './CaptureFollower.js'
 import { CapturePreflight } from './CapturePreflight.js'
 import { CaptureRegistrar } from './CaptureRegistrar.js'
 import { CaptureRunner } from './CaptureRunner.js'
 import { CaptureSheets } from './CaptureSheets.js'
+import { CAPTURE_DEFAULTS, CAPTURE_EXIT, CAPTURE_SUBCOMMANDS, CAPTURE_USAGE } from './constants.js'
 import {
-	CAPTURE_COMMAND_OPTIONS,
-	CAPTURE_DEFAULTS,
-	CAPTURE_EXIT,
-	CAPTURE_SUBCOMMANDS,
-	CAPTURE_USAGE,
-} from './constants.js'
-import {
-	readCaptureOptions,
 	readCaptureProgress,
+	readCaptureProgressArguments,
 	readCaptureReaderArguments,
 	renderCaptureProgress,
 	resolveCaptureExit,
@@ -24,10 +19,10 @@ import {
  *
  * @remarks
  * The executable's whole behaviour: it reads the subcommand, hands the rest of the command line to
- * the runner, the registry refresh, the preflight, or the contact sheets, or prints the progress of
- * the stage that ran last, and turns a refused usage into exit 64 and any other capture refusal
- * into exit 1, writing the refusal to its error writer. An error that is not a capture refusal
- * propagates.
+ * the runner, the registry refresh, the preflight, or the contact sheets, prints the progress of
+ * the stage that ran last, or follows live progress, and turns a refused usage into exit 64 and
+ * any other capture refusal into exit 1, writing the refusal to its error writer. An error that
+ * is not a capture refusal propagates.
  *
  * @example
  * ```ts
@@ -35,12 +30,14 @@ import {
  * ```
  */
 export class CaptureCLI implements CaptureCLIInterface {
+	readonly #options: CaptureCLIOptions
 	readonly #root: string
 	readonly #stdout: CaptureWriteHandler
 	readonly #stderr: CaptureWriteHandler
 
 	/** Creates the executable with the working directory and process writers as defaults. */
 	constructor(options: CaptureCLIOptions = {}) {
+		this.#options = options
 		this.#root = options.root ?? process.cwd()
 		this.#stdout = options.stdout ?? process.stdout.write.bind(process.stdout)
 		this.#stderr = options.stderr ?? process.stderr.write.bind(process.stderr)
@@ -76,8 +73,14 @@ export class CaptureCLI implements CaptureCLIInterface {
 						config: CAPTURE_DEFAULTS.config,
 						requests: CAPTURE_DEFAULTS.requests,
 						argv,
-						stdout: this.#stdout,
-						stderr: this.#stderr,
+						...(this.#options.stdout === undefined ? {} : { stdout: this.#stdout }),
+						...(this.#options.stderr === undefined ? {} : { stderr: this.#stderr }),
+						...(this.#options.progress === undefined ? {} : { progress: this.#options.progress }),
+						...(this.#options.environment === undefined
+							? {}
+							: { environment: this.#options.environment }),
+						...(this.#options.tty === undefined ? {} : { tty: this.#options.tty }),
+						...(this.#options.columns === undefined ? {} : { columns: this.#options.columns }),
 					}).execute()
 				}
 				case 'registry': {
@@ -86,20 +89,36 @@ export class CaptureCLI implements CaptureCLIInterface {
 						config: CAPTURE_DEFAULTS.config,
 						requests: CAPTURE_DEFAULTS.requests,
 						argv,
-						stdout: this.#stdout,
-						stderr: this.#stderr,
+						...(this.#options.stdout === undefined ? {} : { stdout: this.#stdout }),
+						...(this.#options.stderr === undefined ? {} : { stderr: this.#stderr }),
+						...(this.#options.progress === undefined ? {} : { progress: this.#options.progress }),
+						...(this.#options.environment === undefined
+							? {}
+							: { environment: this.#options.environment }),
+						...(this.#options.tty === undefined ? {} : { tty: this.#options.tty }),
+						...(this.#options.columns === undefined ? {} : { columns: this.#options.columns }),
 					}).execute()
 				}
 				case 'progress': {
-					const usage = 'Usage: capture progress'
-					const { positionals } = readCaptureOptions(argv, CAPTURE_COMMAND_OPTIONS.progress, usage)
-					if (positionals.length > 0)
-						throw new CaptureError(
-							`Unexpected argument ${JSON.stringify(positionals[0]?.slice(0, 80))}: the progress command takes no argument. ${usage}`,
-							{ code: 'USAGE' },
-						)
+					const parsed = readCaptureProgressArguments(argv)
+					if (parsed.follow) {
+						return await new CaptureFollower({
+							root,
+							requests: CAPTURE_DEFAULTS.requests,
+							...(this.#options.stdout === undefined ? {} : { stdout: this.#stdout }),
+							json: parsed.json,
+							...(parsed.interval === undefined ? {} : { interval: parsed.interval }),
+							...(this.#options.progress === undefined ? {} : { progress: this.#options.progress }),
+							...(this.#options.environment === undefined
+								? {}
+								: { environment: this.#options.environment }),
+							...(this.#options.tty === undefined ? {} : { tty: this.#options.tty }),
+							...(this.#options.columns === undefined ? {} : { columns: this.#options.columns }),
+						}).follow()
+					}
+					const progress = readCaptureProgress(root, CAPTURE_DEFAULTS.requests)
 					this.#stdout(
-						`${renderCaptureProgress(readCaptureProgress(root, CAPTURE_DEFAULTS.requests))}\n`,
+						parsed.json ? `${JSON.stringify(progress)}\n` : `${renderCaptureProgress(progress)}\n`,
 					)
 					return CAPTURE_EXIT.passed
 				}
@@ -107,8 +126,14 @@ export class CaptureCLI implements CaptureCLIInterface {
 					const { reader } = readCaptureReaderArguments(argv, root, CAPTURE_DEFAULTS, 'preflight')
 					return await new CapturePreflight({
 						...reader,
-						stdout: this.#stdout,
-						stderr: this.#stderr,
+						...(this.#options.stdout === undefined ? {} : { stdout: this.#stdout }),
+						...(this.#options.stderr === undefined ? {} : { stderr: this.#stderr }),
+						...(this.#options.progress === undefined ? {} : { progress: this.#options.progress }),
+						...(this.#options.environment === undefined
+							? {}
+							: { environment: this.#options.environment }),
+						...(this.#options.tty === undefined ? {} : { tty: this.#options.tty }),
+						...(this.#options.columns === undefined ? {} : { columns: this.#options.columns }),
 					}).execute()
 				}
 				default: {
@@ -119,7 +144,17 @@ export class CaptureCLI implements CaptureCLIInterface {
 							{ code: 'USAGE' },
 						)
 					return await new CaptureSheets({
-						reader: { ...reader, stdout: this.#stdout, stderr: this.#stderr },
+						reader: {
+							...reader,
+							...(this.#options.stdout === undefined ? {} : { stdout: this.#stdout }),
+							...(this.#options.stderr === undefined ? {} : { stderr: this.#stderr }),
+							...(this.#options.progress === undefined ? {} : { progress: this.#options.progress }),
+							...(this.#options.environment === undefined
+								? {}
+								: { environment: this.#options.environment }),
+							...(this.#options.tty === undefined ? {} : { tty: this.#options.tty }),
+							...(this.#options.columns === undefined ? {} : { columns: this.#options.columns }),
+						},
 						output,
 					}).execute()
 				}

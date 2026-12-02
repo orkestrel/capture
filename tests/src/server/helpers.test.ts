@@ -2058,15 +2058,19 @@ describe('shrinkCapturePicture', () => {
 		expect([...actual.pixels.slice(0, -3)]).toEqual(new Array(24).fill(0))
 	})
 	// H1w
-	it('bounds the largest accepted frame thumbnail at 4000 ms under suite load', () => {
-		const source = createThumbnailPicture('speckle', 5120, 4096)
-		const started = performance.now()
-		const thumbnail = shrinkCapturePicture(source, 16, 400)
-		const elapsed = performance.now() - started
-		process.stdout.write(`H1w 5120x4096 exact thumbnail durationMs=${elapsed.toFixed(2)}\n`)
-		expect(elapsed).toBeLessThan(4000)
-		expect([thumbnail.width, thumbnail.height]).toEqual([320, 256])
-	})
+	it(
+		'bounds the largest accepted frame thumbnail at 4000 ms under suite load',
+		{ timeout: 15_000 },
+		() => {
+			const source = createThumbnailPicture('speckle', 5120, 4096)
+			const started = performance.now()
+			const thumbnail = shrinkCapturePicture(source, 16, 400)
+			const elapsed = performance.now() - started
+			process.stdout.write(`H1w 5120x4096 exact thumbnail durationMs=${elapsed.toFixed(2)}\n`)
+			expect(elapsed).toBeLessThan(4000)
+			expect([thumbnail.width, thumbnail.height]).toEqual([320, 256])
+		},
+	)
 	// H1v
 	it('preserves a thin bright edge above factor four', () => {
 		const source = createCaptureSolidPicture(8, 8, 0)
@@ -2081,14 +2085,18 @@ describe('shrinkCapturePicture', () => {
 		expect(new Set(result.pixels)).toEqual(new Set([85]))
 	})
 	// H1t
-	it('bounds thumbnail work for the 131072 by 160 frame at 4000 ms under suite load', () => {
-		const source = createCaptureSolidPicture(131072, 160, 85)
-		const started = performance.now()
-		const thumbnail = shrinkCapturePicture(source, 410, 400)
-		expect(performance.now() - started).toBeLessThan(4000)
-		expect([thumbnail.width, thumbnail.height]).toEqual([320, 1])
-		expect([...thumbnail.pixels]).toEqual(new Array(320 * 3).fill(85))
-	})
+	it(
+		'bounds thumbnail work for the 131072 by 160 frame at 4000 ms under suite load',
+		{ timeout: 15_000 },
+		() => {
+			const source = createCaptureSolidPicture(131072, 160, 85)
+			const started = performance.now()
+			const thumbnail = shrinkCapturePicture(source, 410, 400)
+			expect(performance.now() - started).toBeLessThan(4000)
+			expect([thumbnail.width, thumbnail.height]).toEqual([320, 1])
+			expect([...thumbnail.pixels]).toEqual(new Array(320 * 3).fill(85))
+		},
+	)
 	it('averages each whole-number block per channel and rounds half up', () => {
 		const source = {
 			width: 2,
@@ -3038,7 +3046,6 @@ describe('buildCaptureArguments', () => {
 			'runner',
 			'--no-cache',
 			'--bail=1',
-			'--reporter=dot',
 			'--reporter=json',
 			'--outputFile.json=/workspace/var/requests/runs/a/journey-selected.json',
 			'--outputFile.progress=/workspace/var/requests/runs/a/selected.progress.jsonl',
@@ -5411,7 +5418,7 @@ describe('readCaptureProgress', () => {
 		['a complete line that is not a progress event', '{"event":"bogus","time":1,"pid":7}\n'],
 		[
 			'an init line of another format version',
-			'{"event":"init","version":2,"wall":1,"bail":0,"time":0,"pid":7}\n',
+			'{"event":"init","version":1,"wall":1,"bail":0,"time":0,"pid":7}\n',
 		],
 	])('refuses %s as a stage refusal naming the file, never as a parse throw', (_title, text) => {
 		const scratch = createScratch({ prefix: 'progress-' })
@@ -5807,5 +5814,162 @@ describe('buildCaptureWrapper', { timeout: FIXTURE_TIMEOUT }, () => {
 		)
 		expect(failure).toMatchObject({ code })
 		expect(named).toEqual([])
+	})
+})
+
+describe('progress and narration helpers', () => {
+	it('parses capture progress flags and refuses positional arguments or invalid intervals', () => {
+		expect(server.readCaptureProgressArguments([])).toEqual({ follow: false, json: false })
+		expect(server.readCaptureProgressArguments(['--follow', '--json', '--interval=50'])).toEqual({
+			follow: true,
+			json: true,
+			interval: 50,
+		})
+		expect(() => server.readCaptureProgressArguments(['pages:mail'])).toThrow(
+			'Usage: capture progress',
+		)
+		expect(() => server.readCaptureProgressArguments(['--interval', '50'])).toThrow(
+			'--interval requires --follow',
+		)
+		expect(() => server.readCaptureProgressArguments(['--follow', '--interval', '0'])).toThrow(
+			'Invalid interval',
+		)
+		expect(() => server.readCaptureProgressArguments(['--follow', '--interval', 'abc'])).toThrow(
+			'Invalid interval',
+		)
+	})
+
+	it('resolves display modes from explicit options, environment overrides, and stream capabilities', () => {
+		expect(
+			server.resolveCaptureProgressMode(undefined, { isTTY: false, write: () => true }, {}),
+		).toBe('line')
+		expect(
+			server.resolveCaptureProgressMode(undefined, { isTTY: true, write: () => true }, {}),
+		).toBe('tty')
+		expect(
+			server.resolveCaptureProgressMode(
+				undefined,
+				{ isTTY: true, write: () => true },
+				{ ORKESTREL_PROGRESS_MODE: 'silent' },
+			),
+		).toBe('silent')
+		expect(
+			server.resolveCaptureProgressMode(
+				'line',
+				{ isTTY: true, write: () => true },
+				{ ORKESTREL_PROGRESS_MODE: 'silent' },
+			),
+		).toBe('line')
+	})
+
+	it('renders stage, registry, sheet, and progress follow event lines', () => {
+		expect(
+			server.renderCaptureStage('selected', 'starting', ['journey:light-390'], 'pages:mail'),
+		).toBe('[stage selected] starting projects=journey:light-390; owners=pages:mail')
+		expect(
+			server.renderCaptureStage('selected', 'completed', ['journey:light-390'], 'pages:mail', 4),
+		).toBe('[stage selected] completed projects=journey:light-390; owners=pages:mail; passed=4')
+		expect(server.renderCaptureRegistry(12, { variants: 2 })).toBe(
+			'[registry] verified 12 entries across 2 variants',
+		)
+		expect(server.renderCaptureRegistry(3, { lookups: 1 })).toBe(
+			'[registry] verified 3 entries (1 lookup)',
+		)
+		expect(server.renderCaptureSheet(1, 3, 'sheet-001.png')).toBe('[sheets 1/3] sheet-001.png')
+		expect(server.renderCaptureSheet(3, 3)).toBe('[sheets 3/3] composed 3 sheets')
+		expect(
+			server.renderCaptureProgressEvent(
+				{
+					event: 'span',
+					category: 'journey',
+					label: 'step',
+					phase: 'act',
+					step: 'click Send',
+					detail: 'button',
+					duration: 12,
+					project: 'journey:light-390',
+					id: 'c1',
+					time: 20,
+					pid: 1,
+				},
+				'pages:mail',
+				'sends message',
+				{ done: 0, planned: 1, passed: 0, failed: 0 },
+			),
+		).toBe(
+			'  span [journey:light-390 | pages:mail] sends message: [act] click Send -> button (0m00s)',
+		)
+		expect(server.normalizeCaptureProgressText('Bearer top-secret\r\n\x1b[31mline')).toBe(
+			'Bearer [REDACTED] line',
+		)
+		expect(
+			server.renderCaptureProgressEvent(
+				{
+					event: 'ready',
+					project: 'journey:wide',
+					id: 'c2',
+					name: 'token=secret-value\r\nnext',
+					time: 10,
+					pid: 1,
+				},
+				'pages:mail',
+				undefined,
+				{ done: 0, planned: 1, passed: 0, failed: 0 },
+			),
+		).toBe('  running [journey:wide | pages:mail] token=[REDACTED] next')
+		expect(
+			server.renderCaptureProgressEvent(
+				{
+					event: 'cancel',
+					reason: 'Bearer cancel-secret\nline',
+					wall: 1,
+					time: 2,
+					pid: 1,
+				},
+				undefined,
+				undefined,
+				{ done: 0, planned: 1, passed: 0, failed: 0 },
+			),
+		).toBe('  cancel (Bearer [REDACTED] line)')
+	})
+
+	it('collects progress files newest first and reads active request holders', () => {
+		const scratch = createScratch({ prefix: 'progress-helpers-' })
+		try {
+			const older = `${CAPTURE_DEFAULTS.requests}/runs/run-1/narrow.progress.jsonl`
+			const newer = `${CAPTURE_DEFAULTS.requests}/runs/run-2/rest.progress.jsonl`
+			scratch.write(older, '{"event":"init","version":2,"wall":1,"bail":1,"time":0,"pid":1}\n')
+			scratch.write(newer, '{"event":"init","version":2,"wall":1,"bail":1,"time":0,"pid":2}\n')
+			utimesSync(resolve(scratch.path, older), new Date(1_000), new Date(1_000))
+			utimesSync(resolve(scratch.path, newer), new Date(5_000), new Date(5_000))
+			expect(server.collectCaptureProgressFiles(scratch.path, CAPTURE_DEFAULTS.requests)).toEqual([
+				newer,
+				older,
+			])
+			scratch.write(
+				`${CAPTURE_DEFAULTS.requests}/selection-${String(process.pid)}.json`,
+				JSON.stringify({
+					version: CAPTURE_VERSION,
+					id: 'run-2',
+					stage: 'rest',
+					config: 'vite.journey.config.ts',
+					pid: process.pid,
+					command: 'journey',
+					selector: 'pages:mail',
+					variants: ['dark-1280'],
+					args: [],
+				}),
+			)
+			const active = server.readCaptureActiveRequest(scratch.path, CAPTURE_DEFAULTS.requests)
+			expect(active.holders).toEqual([{ pid: process.pid, inspected: true }])
+			expect(active.file).toBe(newer)
+			expect(active.request?.selector).toBe('pages:mail')
+			expect(
+				server.readCaptureActiveRequest(scratch.path, CAPTURE_DEFAULTS.requests, () => false)
+					.holders,
+			).toEqual([])
+		} finally {
+			scratch.destroy()
+		}
 	})
 })

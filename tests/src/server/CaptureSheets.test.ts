@@ -381,7 +381,11 @@ describe('CaptureSheets over a real wrapper and real frames', { timeout: FIXTURE
 			})
 			const preflight = await fixture.run('preflight', ['all'])
 			const sheets = await fixture.run('contact-sheets', ['all', '--output', 'tmp/wide-sheets'])
-			expect([preflight.status, sheets.status, sheets.stderr]).toEqual([0, 0, ''])
+			expect([preflight.status, sheets.status]).toEqual([0, 0])
+			expect(sheets.stderr).toContain('[sheets 1/2] sheet-001.png')
+			expect(sheets.stderr).toContain('[sheets 2/2] sheet-002.png')
+			expect(sheets.stderr).not.toContain('\r')
+			expect(sheets.stderr).not.toContain('\x1b')
 			const index = readCaptureSheetIndex(fixture, 'tmp/wide-sheets')
 			if (!Array.isArray(index.sheets)) throw new Error('Missing sheets')
 			expect(

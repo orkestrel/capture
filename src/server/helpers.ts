@@ -1,5 +1,11 @@
 import type { ParseArgsOptionsConfig } from 'node:util'
-import type { ProgressInitEvent, ProgressRun } from '@orkestrel/test/server'
+import type {
+	ProgressDisplayMode,
+	ProgressEvent,
+	ProgressInitEvent,
+	ProgressRun,
+	ProgressStreamInterface,
+} from '@orkestrel/test/server'
 import type {
 	CaptureCollectionReceipt,
 	CaptureDestination,
@@ -15,6 +21,7 @@ import type {
 	CaptureViewport,
 } from '@src/core'
 import type {
+	CaptureActiveRequest,
 	CaptureArgumentsOptions,
 	CaptureChange,
 	CaptureChangePlan,
@@ -36,6 +43,7 @@ import type {
 	CapturePreflightResult,
 	CaptureProducer,
 	CaptureProgress,
+	CaptureProgressArguments,
 	CaptureProject,
 	CaptureReaderCommand,
 	CaptureReaderDefaults,
@@ -93,7 +101,13 @@ import {
 	createProgressPlugin,
 	extractProgressEvents,
 	readFileSnapshot,
+	redactProgressText,
+	renderDuration,
 	renderProgress,
+	renderProgressFailure,
+	renderProgressPulse,
+	renderProgressSummary,
+	resolveProgressMode,
 } from '@orkestrel/test/server'
 import {
 	CAPTURE_LOOKUPS_FILE,
@@ -117,6 +131,7 @@ import {
 	isCapturePattern,
 	isCaptureReceipt,
 	isCaptureRegistry,
+	isCaptureRequest,
 	isCaptureSegment,
 	isCaptureSelector,
 	matchesCaptureMembers,
@@ -138,6 +153,7 @@ import {
 	CAPTURE_FLAG_VALUE,
 	CAPTURE_PID_LIMIT,
 	CAPTURE_PNG_LIMITS,
+	CAPTURE_PROGRESS_FOLLOW,
 	CAPTURE_PROGRESS_SUFFIX,
 	CAPTURE_REQUESTS_FLAG,
 	CAPTURE_RUNS_DIRECTORY,
@@ -2334,7 +2350,6 @@ export function buildCaptureArguments(options: CaptureArgumentsOptions): readonl
 		'runner',
 		'--no-cache',
 		...(options.bail === false ? [] : ['--bail=1']),
-		'--reporter=dot',
 		'--reporter=json',
 		`--outputFile.json=${options.report}`,
 		`--outputFile.progress=${options.progress}`,
@@ -3650,27 +3665,21 @@ export function readCaptureProgress(
 	now: number = Date.now(),
 	alive: (pid: number) => boolean | undefined = inspectProcess,
 ): CaptureProgress {
-	const runs = resolve(root, requests, CAPTURE_RUNS_DIRECTORY)
-	const [newest] = globSync(`*/*${CAPTURE_PROGRESS_SUFFIX}`, { cwd: runs })
-		.flatMap((name) => {
-			const stat = attempt(() => statSync(resolve(runs, name)))
-			return stat.success && stat.value.isFile()
-				? [{ file: resolveCaptureRelative(root, resolve(runs, name)), time: stat.value.mtimeMs }]
-				: []
-		})
-		.toSorted((left, right) => right.time - left.time || right.file.localeCompare(left.file))
-	if (newest === undefined)
+	const [newest] = collectCaptureProgressFiles(root, requests)
+	if (newest === undefined) {
+		const runs = resolve(root, requests, CAPTURE_RUNS_DIRECTORY)
 		throw new CaptureError(
 			`No stage has written a progress file under ${resolveCaptureRelative(root, runs)}; run a journey, frames, or registry command first`,
 			{ code: 'STAGE', context: { directory: resolveCaptureRelative(root, runs) } },
 		)
+	}
 	const read = attempt(() =>
-		extractProgressEvents(readFileSnapshot(resolve(root, newest.file)).toString('utf8')),
+		extractProgressEvents(readFileSnapshot(resolve(root, newest)).toString('utf8')),
 	)
 	if (!read.success)
 		throw new CaptureError(
-			`Cannot read the progress file ${newest.file}: ${describeCaptureOutput(describeCaptureError(read.error))}`,
-			{ code: 'STAGE', cause: read.error, context: { file: newest.file } },
+			`Cannot read the progress file ${newest}: ${describeCaptureOutput(describeCaptureError(read.error))}`,
+			{ code: 'STAGE', cause: read.error, context: { file: newest } },
 		)
 	const events = read.value
 	const computed = computeProgress(events, now)
@@ -3680,7 +3689,7 @@ export function readCaptureProgress(
 			.map((run) => [run.pid, isSafeInteger(run.pid) && run.pid > 0 ? alive(run.pid) : undefined]),
 	)
 	return {
-		file: newest.file,
+		file: newest,
 		runs: computed.map((run): ProgressRun => {
 			if (writers.get(run.pid) !== false) return run
 			// An interrupted run wrote no end line, so its clock stops at the time of its last line.
@@ -3695,6 +3704,349 @@ export function readCaptureProgress(
 		}),
 		uninspected: [...writers].flatMap(([pid, answer]) => (answer === undefined ? [pid] : [])),
 	}
+}
+
+/**
+ * Collects stage progress files under a workspace's request runs directory, newest first.
+ *
+ * @param root - The absolute workspace path
+ * @param requests - The workspace-relative request directory
+ * @returns Workspace-relative progress file paths sorted by modification time descending
+ *
+ * @example
+ * ```ts
+ * collectCaptureProgressFiles('/repo', 'tmp/capture') // ['tmp/capture/runs/a/selected.progress.jsonl']
+ * ```
+ */
+export function collectCaptureProgressFiles(root: string, requests: string): readonly string[] {
+	const runs = resolve(root, requests, CAPTURE_RUNS_DIRECTORY)
+	return globSync(`*/*${CAPTURE_PROGRESS_SUFFIX}`, { cwd: runs })
+		.flatMap((name) => {
+			const stat = attempt(() => statSync(resolve(runs, name)))
+			return stat.success && stat.value.isFile()
+				? [{ file: resolveCaptureRelative(root, resolve(runs, name)), time: stat.value.mtimeMs }]
+				: []
+		})
+		.toSorted((left, right) => right.time - left.time || right.file.localeCompare(left.file))
+		.map((entry) => entry.file)
+}
+
+/**
+ * Reads `capture progress` command-line flags, refusing positional arguments or invalid bounds.
+ *
+ * @param argv - The arguments after `progress`
+ * @returns Parsed `follow`, `json`, and optional `interval` flags
+ * @throws Thrown as a `USAGE` capture error for unexpected arguments, unknown options, or invalid `--interval` values.
+ *
+ * @example
+ * ```ts
+ * readCaptureProgressArguments(['--follow', '--json', '--interval', '100'])
+ * // { follow: true, json: true, interval: 100 }
+ * ```
+ */
+export function readCaptureProgressArguments(argv: readonly string[]): CaptureProgressArguments {
+	const usage = 'Usage: capture progress [--follow] [--json] [--interval <ms>]'
+	const { values, positionals } = readCaptureOptions(argv, CAPTURE_COMMAND_OPTIONS.progress, usage)
+	if (positionals.length > 0)
+		throw new CaptureError(
+			`Unexpected argument ${JSON.stringify(positionals[0]?.slice(0, 80))}: the progress command takes no argument. ${usage}`,
+			{ code: 'USAGE' },
+		)
+	const follow = values.follow === true
+	const json = values.json === true
+	const rawInterval = isString(values.interval) ? values.interval : undefined
+	if (rawInterval !== undefined && !follow)
+		throw new CaptureError(`--interval requires --follow.\n${usage}`, { code: 'USAGE' })
+	if (rawInterval === undefined) return { follow, json }
+	if (!/^\d+$/u.test(rawInterval))
+		throw new CaptureError(
+			`Invalid interval; ${describeCaptureFault('--interval', rawInterval, `an integer from ${String(CAPTURE_PROGRESS_FOLLOW.minimum)} to ${String(CAPTURE_PROGRESS_FOLLOW.maximum)}`)}\n${usage}`,
+			{ code: 'USAGE' },
+		)
+	const interval = Number(rawInterval)
+	if (
+		!isSafeInteger(interval) ||
+		interval < CAPTURE_PROGRESS_FOLLOW.minimum ||
+		interval > CAPTURE_PROGRESS_FOLLOW.maximum
+	)
+		throw new CaptureError(
+			`Invalid interval; ${describeCaptureFault('--interval', rawInterval, `an integer from ${String(CAPTURE_PROGRESS_FOLLOW.minimum)} to ${String(CAPTURE_PROGRESS_FOLLOW.maximum)}`)}\n${usage}`,
+			{ code: 'USAGE' },
+		)
+	return { follow, json, interval }
+}
+
+/**
+ * Reads active request holders from the request directory and resolves the newest live request's progress file.
+ *
+ * @param root - The absolute workspace path
+ * @param requests - The workspace-relative request directory
+ * @param alive - Reads whether a holder process exists, or `undefined` when the host cannot tell. Default: `inspectProcess`
+ * @returns Active holders and, when an active request JSON file is valid, its request and stage progress file
+ *
+ * @example
+ * ```ts
+ * readCaptureActiveRequest('/repo', 'tmp/capture').holders // []
+ * ```
+ */
+export function readCaptureActiveRequest(
+	root: string,
+	requests: string,
+	alive: (pid: number) => boolean | undefined = inspectProcess,
+): CaptureActiveRequest {
+	const directory = resolve(root, requests)
+	const listed = attempt(() => readdirSync(directory))
+	if (!listed.success) return { holders: [] }
+	const entries = listed.value
+		.flatMap((name) => {
+			const pid = readCaptureRequestOwner(name)
+			if (pid === undefined) return []
+			const inspected = alive(pid)
+			if (inspected === false) return []
+			return [{ name, pid, inspected: inspected === true }]
+		})
+		.toSorted((left, right) => left.pid - right.pid || left.name.localeCompare(right.name))
+	const holders: readonly CaptureHolder[] = entries.map(({ pid, inspected }) => ({
+		pid,
+		inspected,
+	}))
+	const parsedRequests = entries
+		.filter((entry) => !entry.name.endsWith('.tmp'))
+		.flatMap((entry) => {
+			const path = resolve(directory, entry.name)
+			const stat = attempt(() => statSync(path))
+			if (!stat.success || !stat.value.isFile()) return []
+			const parsed = attempt(() => parseJSON(readFileSync(path, 'utf8')))
+			if (!parsed.success || !isCaptureRequest(parsed.value)) return []
+			return [{ request: parsed.value, time: stat.value.mtimeMs }]
+		})
+		.toSorted((left, right) => right.time - left.time)
+	const active = parsedRequests[0]?.request
+	if (active === undefined) return { holders }
+	const file = resolveCaptureRelative(
+		root,
+		resolve(
+			directory,
+			CAPTURE_RUNS_DIRECTORY,
+			active.id,
+			`${active.stage}${CAPTURE_PROGRESS_SUFFIX}`,
+		),
+	)
+	return { holders, request: active, file }
+}
+
+/**
+ * Resolves the effective display mode (`tty`, `line`, or `silent`) from an option, environment, and target stream.
+ *
+ * @param mode - Optional explicit display mode
+ * @param stream - The output stream surface
+ * @param environment - The environment record checked for `ORKESTREL_PROGRESS_MODE`, `CI`, and `TERM`. Default: `process.env`
+ * @returns `'tty'`, `'line'`, or `'silent'`
+ *
+ * @example
+ * ```ts
+ * resolveCaptureProgressMode(undefined, { isTTY: false, write: () => true }, {}) // 'line'
+ * ```
+ */
+export function resolveCaptureProgressMode(
+	mode: ProgressDisplayMode | undefined,
+	stream: ProgressStreamInterface,
+	environment: Readonly<Record<string, string | undefined>> = process.env,
+): Exclude<ProgressDisplayMode, 'auto'> {
+	const value = environment.ORKESTREL_PROGRESS_MODE
+	const effective =
+		mode ??
+		(value === 'auto' || value === 'tty' || value === 'line' || value === 'silent'
+			? value
+			: undefined)
+	return resolveProgressMode(effective, stream, environment)
+}
+
+/**
+ * Renders one stage lifecycle narration line with stage name, projects, owners, and optional count.
+ *
+ * @param stage - The stage name
+ * @param status - The stage lifecycle outcome or start marker
+ * @param projects - The Vitest project names in the stage
+ * @param owner - The selected owner or selector label
+ * @param count - Optional passed case count on stage completion
+ * @returns One single-line narration message without trailing newline
+ *
+ * @example
+ * ```ts
+ * renderCaptureStage('selected', 'starting', ['journey:light-390'], 'pages:mail')
+ * // '[stage selected] starting projects=journey:light-390; owners=pages:mail'
+ * ```
+ */
+export function renderCaptureStage(
+	stage: string,
+	status: 'starting' | 'completed' | 'failed',
+	projects: readonly string[],
+	owner: string,
+	count?: number,
+): string {
+	const projectList = projects.length === 0 ? 'none' : projects.join(', ')
+	const passed = count === undefined ? '' : `; passed=${String(count)}`
+	return `[stage ${stage}] ${status} projects=${projectList}; owners=${owner}${passed}`
+}
+
+/**
+ * Renders one registry verification summary line with entry and scope counts.
+ *
+ * @param entries - The number of verified registry entries or stamps
+ * @param detail - Variant and lookup counts for the verification step
+ * @returns One single-line narration message without trailing newline
+ *
+ * @example
+ * ```ts
+ * renderCaptureRegistry(12, { variants: 2 })
+ * // '[registry] verified 12 entries across 2 variants'
+ * ```
+ */
+export function renderCaptureRegistry(
+	entries: number,
+	detail: { readonly variants?: number; readonly lookups?: number },
+): string {
+	const parts = [
+		...(detail.variants === undefined
+			? []
+			: [`across ${String(detail.variants)} ${detail.variants === 1 ? 'variant' : 'variants'}`]),
+		...(detail.lookups === undefined
+			? []
+			: [`(${String(detail.lookups)} ${detail.lookups === 1 ? 'lookup' : 'lookups'})`]),
+	]
+	const suffix = parts.length === 0 ? '' : ` ${parts.join(' ')}`
+	return `[registry] verified ${String(entries)} ${entries === 1 ? 'entry' : 'entries'}${suffix}`
+}
+
+/**
+ * Renders one contact-sheet composition progress step label.
+ *
+ * @param current - One-based current sheet index
+ * @param total - Total number of sheets to compose
+ * @param file - The sheet file name when writing a sheet, or omitted for a final summary
+ * @returns One single-line narration message without trailing newline
+ *
+ * @example
+ * ```ts
+ * renderCaptureSheet(1, 3, 'sheet-001.png') // '[sheets 1/3] sheet-001.png'
+ * ```
+ */
+export function renderCaptureSheet(current: number, total: number, file?: string): string {
+	const label = file ?? `composed ${String(total)} ${total === 1 ? 'sheet' : 'sheets'}`
+	return `[sheets ${String(current)}/${String(total)}] ${label}`
+}
+
+/**
+ * Redacts credentials, strips terminal control sequences, and collapses newlines into single spaces.
+ *
+ * @param text - Raw progress text read from a progress event
+ * @returns Single-line sanitized text safe for live terminal narration
+ *
+ * @example
+ * ```ts
+ * normalizeCaptureProgressText('Bearer secret\nnext') // 'Bearer [REDACTED] next'
+ * ```
+ */
+export function normalizeCaptureProgressText(text: string): string {
+	return redactProgressText(text).replaceAll(/[\r\n]+/gu, ' ')
+}
+
+/**
+ * Renders one incremental `capture progress --follow` text line for an incoming progress event.
+ *
+ * @param event - The parsed progress event
+ * @param owner - The active request owner selector when known
+ * @param caseName - The case name mapped from the event's case id when known
+ * @param tallies - Running case counts across the followed run
+ * @returns The formatted line without a trailing newline, or `undefined` for internal events
+ *
+ * @example
+ * ```ts
+ * renderCaptureProgressEvent({ event: 'end', reason: 'passed', overhead: 1, unhandled: [], time: 50, pid: 1 }, 'pages:mail', undefined, { done: 2, planned: 2, passed: 2, failed: 0 })
+ * ```
+ */
+export function renderCaptureProgressEvent(
+	event: ProgressEvent,
+	owner: string | undefined,
+	caseName: string | undefined,
+	tallies: {
+		readonly done: number
+		readonly planned: number
+		readonly passed: number
+		readonly failed: number
+	},
+): string | undefined {
+	const ownerTag = owner === undefined ? '' : ` | ${normalizeCaptureProgressText(owner)}`
+	if (event.event === 'collected') {
+		const project = normalizeCaptureProgressText(event.project)
+		const module = normalizeCaptureProgressText(event.module)
+		if (event.errors.length > 0) {
+			return `  collected [${project}${ownerTag}] ${module}: ${event.errors.map((error) => normalizeCaptureProgressText(error.message)).join('; ')}`
+		}
+		return `  collected [${project}${ownerTag}] ${module}: ${String(event.planned)} ${event.planned === 1 ? 'case' : 'cases'}`
+	}
+	if (event.event === 'ready') {
+		return `  running [${normalizeCaptureProgressText(event.project)}${ownerTag}] ${normalizeCaptureProgressText(event.name)}`
+	}
+	if (event.event === 'span') {
+		const project = normalizeCaptureProgressText(event.project ?? 'stage')
+		const phase = event.phase === undefined ? '' : `[${normalizeCaptureProgressText(event.phase)}] `
+		const detail =
+			event.detail === undefined ? '' : ` -> ${normalizeCaptureProgressText(event.detail)}`
+		const duration = event.duration === undefined ? '' : ` (${renderDuration(event.duration)})`
+		const casePrefix = caseName === undefined ? '' : ` ${normalizeCaptureProgressText(caseName)}:`
+		const label = normalizeCaptureProgressText(event.step ?? event.label)
+		return `  span [${project}${ownerTag}]${casePrefix} ${phase}${label}${detail}${duration}`
+	}
+	if (event.event === 'case') {
+		const project = normalizeCaptureProgressText(event.project)
+		const module = normalizeCaptureProgressText(event.module)
+		const name = normalizeCaptureProgressText(event.name)
+		const duration = event.duration === undefined ? '' : ` (${renderDuration(event.duration)})`
+		const base = `  ${normalizeCaptureProgressText(event.state)} [${project}${ownerTag}] ${name}${duration} (${String(tallies.done)}/${String(tallies.planned)})`
+		if (event.state !== 'failed') return base
+		const failure = renderProgressFailure({
+			project,
+			module,
+			name,
+			time: event.time,
+			relation: 'first',
+			error: event.errors?.[0],
+		})
+		return `${base}\n${failure}`
+	}
+	if (event.event === 'module') {
+		return `  module [${normalizeCaptureProgressText(event.project)}${ownerTag}] ${normalizeCaptureProgressText(event.module)} (${normalizeCaptureProgressText(event.state)}, ${renderDuration(event.duration)})`
+	}
+	if (event.event === 'heartbeat') {
+		return `  ${renderProgressPulse(event)}`
+	}
+	if (event.event === 'cancel') {
+		return `  cancel (${normalizeCaptureProgressText(event.reason)})`
+	}
+	if (event.event === 'end') {
+		const summary = renderProgressSummary({
+			pid: event.pid,
+			wall: 0,
+			state: event.reason,
+			bail: 0,
+			elapsed: event.time,
+			done: tallies.done,
+			planned: tallies.planned,
+			exact: true,
+			rate: undefined,
+			remaining: undefined,
+			projects: [],
+			running: [],
+			cancel: undefined,
+			failures: [],
+			overhead: event.overhead,
+			unhandled: event.unhandled,
+		})
+		return `  ${summary}`
+	}
+	return undefined
 }
 
 /**

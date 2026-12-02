@@ -5,6 +5,7 @@ import type {
 	CaptureIntegrityInterface,
 	CaptureIntegrityOptions,
 	CaptureInvocationInterface,
+	CaptureNarratorInterface,
 	CaptureOutcome,
 	CaptureOwnerOutcome,
 	CaptureProject,
@@ -31,6 +32,7 @@ import {
 import { CaptureDiscovery } from './CaptureDiscovery.js'
 import { CaptureIntegrity } from './CaptureIntegrity.js'
 import { CaptureInvocation } from './CaptureInvocation.js'
+import { CaptureNarrator } from './CaptureNarrator.js'
 import {
 	CAPTURE_COMMAND_NAMES,
 	CAPTURE_EXIT,
@@ -48,6 +50,8 @@ import {
 	describeCaptureSelectorFault,
 	readCaptureArguments,
 	renderCaptureCommand,
+	renderCaptureRegistry,
+	renderCaptureStage,
 	requireCaptureProjects,
 	resolveCaptureRelative,
 	resolveCaptureStages,
@@ -90,6 +94,7 @@ export class CaptureRunner implements CaptureRunnerInterface {
 	readonly #options: CaptureRunnerOptions
 	readonly #stdout: CaptureWriteHandler
 	readonly #stderr: CaptureWriteHandler
+	readonly #narrator: CaptureNarratorInterface
 
 	/**
 	 * Binds the command, the workspace, and the command line.
@@ -100,6 +105,13 @@ export class CaptureRunner implements CaptureRunnerInterface {
 		this.#options = options
 		this.#stdout = options.stdout ?? process.stdout.write.bind(process.stdout)
 		this.#stderr = options.stderr ?? process.stderr.write.bind(process.stderr)
+		this.#narrator = new CaptureNarrator({
+			...(options.progress === undefined ? {} : { mode: options.progress }),
+			...(options.environment === undefined ? {} : { environment: options.environment }),
+			...(options.stderr === undefined ? {} : { stream: options.stderr }),
+			...(options.tty === undefined ? {} : { tty: options.tty }),
+			...(options.columns === undefined ? {} : { columns: options.columns }),
+		})
 	}
 
 	async execute(): Promise<number> {
@@ -228,6 +240,7 @@ export class CaptureRunner implements CaptureRunnerInterface {
 				entry.launched(resolve(entry.directory, `${command}-${stage}.log`)),
 			),
 		)
+		this.#narrator.clear()
 		this.#stderr(
 			`${describeCaptureError(result.error)}\n${ran.length === 0 ? 'No execution child ran; the command was refused before execution.' : `Execution stopped after stages: ${ran.join(', ')}; no later stage ran.`}\n${reports.length > 0 ? '' : next}`,
 		)
@@ -538,24 +551,39 @@ export class CaptureRunner implements CaptureRunnerInterface {
 			variants: stage.variants,
 			args,
 		}
+		const projectNames = selected.map((project) => project.name)
 		rmSync(report, { force: true })
 		try {
 			invocation.publish(request)
 			this.#stdout(
 				`${plan.command} ${stage.name}: ${stage.variants.join(', ')}; ${plan.selector}${plan.case === undefined ? '' : ' (case-scoped)'}; report=${report}; records=${plan.directory}/${CAPTURE_RUNS_DIRECTORY}/${invocation.id}/${stage.name}/<variant>.json\n`,
 			)
-			const result = await integrity.stamp({
-				request,
-				report: resolveCaptureRelative(root, report),
-				signal: invocation.signal,
-				projects: selected.map((project) => ({
-					name: project.name,
-					variant: project.variant,
-					inputs: project.inputs,
-					record: `${resolveCaptureRelative(root, project.directory)}/${CAPTURE_RUNS_DIRECTORY}/${request.id}/${request.stage}/${project.variant}.json`,
-				})),
-				execute: () => invocation.spawn(args, log, plan.command === 'capture'),
-			})
+			const stamped = await settle(() =>
+				integrity.stamp({
+					request,
+					report: resolveCaptureRelative(root, report),
+					signal: invocation.signal,
+					projects: selected.map((project) => ({
+						name: project.name,
+						variant: project.variant,
+						inputs: project.inputs,
+						record: `${resolveCaptureRelative(root, project.directory)}/${CAPTURE_RUNS_DIRECTORY}/${request.id}/${request.stage}/${project.variant}.json`,
+					})),
+					execute: () => {
+						this.#narrator.line(
+							renderCaptureStage(stage.name, 'starting', projectNames, plan.selector),
+						)
+						return invocation.spawn(args, log, plan.command === 'capture')
+					},
+				}),
+			)
+			if (isFailure(stamped)) {
+				if (invocation.launched(log)) {
+					this.#narrator.line(renderCaptureStage(stage.name, 'failed', projectNames, plan.selector))
+				}
+				throw stamped.error
+			}
+			const result = stamped.value
 			this.#stdout(
 				`INTEGRITY ${JSON.stringify({
 					command: plan.command,
@@ -571,6 +599,13 @@ export class CaptureRunner implements CaptureRunnerInterface {
 				variant: project.variant,
 				count: project.passed.length,
 			}))
+			const passed = outcomes.reduce((total, outcome) => total + outcome.count, 0)
+			this.#narrator.line(
+				renderCaptureStage(stage.name, 'completed', projectNames, plan.selector, passed),
+			)
+			this.#narrator.line(
+				renderCaptureRegistry(result.entries.length, { lookups: result.lookups.length }),
+			)
 			if (stage.name === CAPTURE_STAGES.first && outcomes.every((outcome) => outcome.count === 0)) {
 				this.#stdout(
 					`${stage.variants.join(', ')} is inapplicable; the rest stage carries ${plan.selector} when requested\n`,

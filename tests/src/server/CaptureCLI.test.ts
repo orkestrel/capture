@@ -2,7 +2,10 @@ import * as core from '@src/core'
 import * as server from '@src/server'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { parseJSON } from '@orkestrel/contract'
+import { waitForCondition } from '@orkestrel/test'
 import { createScratch } from '@orkestrel/test/server'
+import { CAPTURE_VERSION } from '@src/core'
 import {
 	CAPTURE_DEFAULTS,
 	CAPTURE_USAGE,
@@ -404,7 +407,13 @@ describe('CaptureCLI', { timeout: FIXTURE_TIMEOUT }, () => {
 				await cli.execute(['sheets', 'pages:mail', '--variant=light-390', '--output=tmp/sheets']),
 			).toBe(0)
 			expect(stdout.join('')).toContain('SHEETS ')
-			expect(stderr).toEqual([])
+			const narration = stderr.join('')
+			expect(narration).toContain('[stage registry] starting')
+			expect(narration).toContain('[registry] verified')
+			expect(narration).toContain('[stage selected] completed')
+			expect(narration).toContain('[sheets 1/1]')
+			expect(narration).not.toContain('\r')
+			expect(narration).not.toContain('\x1b')
 			expect(
 				await withEnvironment({ CAPTURE_PRODUCER_MODE: 'failed-child' }, () =>
 					cli.execute(['frames', 'pages:mail', '--variant=light-390']),
@@ -486,6 +495,203 @@ describe('CaptureCLI', { timeout: FIXTURE_TIMEOUT }, () => {
 			)
 			expect(text).not.toContain(' live ')
 			expect(text).not.toContain('running')
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('supports pull-mode --json, refuses --interval without --follow, and follows live progress until end and release', async () => {
+		const scratch = createScratch({ prefix: 'cli-progress-follow-' })
+		const stdout: string[] = []
+		const stderr: string[] = []
+		const cli = new CaptureCLI({
+			root: scratch.path,
+			stdout: (text) => stdout.push(text),
+			stderr: (text) => stderr.push(text),
+		})
+		const file = `${CAPTURE_DEFAULTS.requests}/runs/run-1/selected.progress.jsonl`
+		const request = `${CAPTURE_DEFAULTS.requests}/selection-${String(process.pid)}.json`
+		try {
+			scratch.write(
+				file,
+				[
+					...buildCaptureProgressLines(process.pid),
+					JSON.stringify({
+						event: 'span',
+						category: 'journey',
+						label: 'step',
+						phase: 'act',
+						step: 'click Send',
+						project: 'journey:wide',
+						id: 'case-1',
+						time: 40,
+						pid: process.pid,
+					}),
+					JSON.stringify({
+						event: 'end',
+						reason: 'passed',
+						overhead: 1,
+						unhandled: [],
+						time: 50,
+						pid: process.pid,
+					}),
+				].join('\n') + '\n',
+			)
+			expect(await cli.execute(['progress', '--json'])).toBe(0)
+			expect(parseJSON(stdout.join(''))).toMatchObject({ file, uninspected: [] })
+			expect(await cli.execute(['progress', '--interval', '25'])).toBe(64)
+			expect(stderr.join('')).toContain('--interval requires --follow')
+
+			stdout.length = 0
+			scratch.write(
+				request,
+				JSON.stringify({
+					version: CAPTURE_VERSION,
+					id: 'run-2',
+					stage: 'selected',
+					config: CAPTURE_DEFAULTS.config,
+					pid: process.pid,
+					command: 'journey',
+					selector: 'pages:mail',
+					variants: ['light-390'],
+					args: [],
+				}),
+			)
+			const followFile = `${CAPTURE_DEFAULTS.requests}/runs/run-2/selected.progress.jsonl`
+			scratch.write(
+				followFile,
+				[
+					JSON.stringify({
+						event: 'init',
+						version: 2,
+						wall: 1000,
+						bail: 1,
+						time: 0,
+						pid: process.pid,
+					}),
+					JSON.stringify({
+						event: 'ready',
+						project: 'journey:light-390',
+						id: 'c1',
+						name: 'sends mail',
+						time: 10,
+						pid: process.pid,
+					}),
+					JSON.stringify({
+						event: 'span',
+						category: 'journey',
+						label: 'step',
+						phase: 'act',
+						step: 'press Enter',
+						project: 'journey:light-390',
+						id: 'c1',
+						time: 15,
+						pid: process.pid,
+					}),
+				].join('\n') + '\n',
+			)
+			const following = cli.execute(['progress', '--follow', '--json', '--interval', '20'])
+			await waitForCondition('follow prints initial span', () =>
+				stdout.join('').includes('press Enter'),
+			)
+			scratch.write(
+				followFile,
+				`${scratch.read(followFile) ?? ''}${JSON.stringify({
+					event: 'end',
+					reason: 'passed',
+					overhead: 1,
+					unhandled: [],
+					time: 25,
+					pid: process.pid,
+				})}\n`,
+			)
+			scratch.remove(request)
+			expect(await following).toBe(0)
+			const updates = stdout
+				.join('')
+				.trim()
+				.split('\n')
+				.map((line) => parseJSON(line))
+			expect(updates.at(-1)).toMatchObject({
+				file: followFile,
+				owner: 'pages:mail',
+				variants: ['light-390'],
+				event: { event: 'end', reason: 'passed' },
+			})
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('resolves auto progress mode to tty when tty is true and falls back to line when tty is false through CaptureCLI', async () => {
+		const scratch = createScratch({ prefix: 'cli-tty-auto-' })
+		const ttyStdout: string[] = []
+		const lineStdout: string[] = []
+		const file = `${CAPTURE_DEFAULTS.requests}/runs/run-1/selected.progress.jsonl`
+		try {
+			scratch.write(
+				file,
+				[
+					JSON.stringify({
+						event: 'init',
+						version: 2,
+						wall: 1000,
+						bail: 1,
+						time: 0,
+						pid: process.pid,
+					}),
+					JSON.stringify({
+						event: 'collected',
+						project: 'journey:wide',
+						module: 'mail.test.ts',
+						planned: 2,
+						errors: [],
+						time: 5,
+						pid: process.pid,
+					}),
+					JSON.stringify({
+						event: 'case',
+						project: 'journey:wide',
+						module: 'mail.test.ts',
+						id: 'c1',
+						name: 'first',
+						state: 'passed',
+						duration: 5,
+						time: 10,
+						pid: process.pid,
+					}),
+					JSON.stringify({
+						event: 'end',
+						reason: 'passed',
+						overhead: 1,
+						unhandled: [],
+						time: 20,
+						pid: process.pid,
+					}),
+				].join('\n') + '\n',
+			)
+			const ttyCli = new CaptureCLI({
+				root: scratch.path,
+				stdout: (text) => ttyStdout.push(text),
+				stderr: () => undefined,
+				tty: true,
+				columns: 80,
+				environment: { NO_COLOR: '1' },
+			})
+			expect(await ttyCli.execute(['progress', '--follow', '--interval', '20'])).toBe(0)
+			expect(ttyStdout.join('')).toContain('\x1b[K')
+			expect(ttyStdout.join('')).toContain('\r')
+
+			const lineCli = new CaptureCLI({
+				root: scratch.path,
+				stdout: (text) => lineStdout.push(text),
+				stderr: () => undefined,
+				tty: false,
+				environment: {},
+			})
+			expect(await lineCli.execute(['progress', '--follow', '--interval', '20'])).toBe(0)
+			expect(lineStdout.join('')).not.toContain('\r')
+			expect(lineStdout.join('')).not.toContain('\x1b')
 		} finally {
 			scratch.destroy()
 		}

@@ -4484,7 +4484,6 @@ export async function startCaptureProgressWriter(
 			'run',
 			'--config',
 			resolve(scratch.path, 'vite.config.ts'),
-			'--reporter=dot',
 			`--outputFile.progress=${resolve(scratch.path, file)}`,
 		],
 		{ cwd: scratch.path, windowsHide: true, stdio: 'ignore' },
@@ -5977,6 +5976,7 @@ export function readCaptureFixtureFiles(root: string, directory: string): readon
 export const CAPTURE_SERVER_VALUES = [
 	'CAPTURE_DEFAULTS',
 	'CAPTURE_DISCOVERY',
+	'CAPTURE_PROGRESS_FOLLOW',
 	'CAPTURE_REQUESTS_FLAG',
 	'CAPTURE_COMMAND_OPTIONS',
 	'CAPTURE_REGISTRY_LINE',
@@ -5984,14 +5984,27 @@ export const CAPTURE_SERVER_VALUES = [
 	'CAPTURE_SUBCOMMANDS',
 	'CAPTURE_USAGE',
 	'CaptureDiscovery',
+	'CaptureFollower',
 	'CaptureIntegrity',
+	'CaptureNarrator',
 	'CapturePreflight',
 	'CaptureRegistrar',
 	'CaptureSheets',
 	'answerCaptureDiscovery',
 	'buildCaptureDiscoveryConfig',
+	'collectCaptureProgressFiles',
 	'createCaptureDiscovery',
+	'createCaptureFollower',
+	'createCaptureNarrator',
 	'createCaptureRegistrar',
+	'normalizeCaptureProgressText',
+	'readCaptureActiveRequest',
+	'readCaptureProgressArguments',
+	'renderCaptureProgressEvent',
+	'renderCaptureRegistry',
+	'renderCaptureSheet',
+	'renderCaptureStage',
+	'resolveCaptureProgressMode',
 	'readCaptureDescription',
 	'readCaptureEntry',
 	'resolveCaptureRequests',
@@ -6066,7 +6079,7 @@ export function readCaptureChildModes(fixture: IntegrityFixture): readonly Captu
  */
 export function buildCaptureProgressLines(pid: number): readonly string[] {
 	return [
-		{ event: 'init', version: 1, wall: 1000, bail: 1, time: 0, pid },
+		{ event: 'init', version: 2, wall: 1000, bail: 1, time: 0, pid },
 		{
 			event: 'start',
 			specifications: [{ project: 'journey:wide', module: 'specs/journey.ts' }],
@@ -6311,13 +6324,10 @@ export function buildInvocationScenarios(
 					terminate: async (child) => (confirmed.signal.aborted ? await child.stop() : false),
 				})
 				unconfirmed.prepare()
-				const running = unconfirmed.spawn(
-					[outputEntry],
-					resolve(unconfirmed.directory, 'retained.log'),
-					false,
-				)
+				const log = resolve(unconfirmed.directory, 'retained.log')
+				const running = unconfirmed.spawn([outputEntry], log, false)
 				await waitForCondition('the unconfirmed scenario child is ready', () =>
-					fixture.stdout.join('').includes('ready'),
+					(fixture.scratch.read(log) ?? '').includes('ready'),
 				)
 				await unconfirmed.release().catch(() => undefined)
 				if (!fixture.scratch.has(`${RUNNER_REQUESTS}/${modules.server.CAPTURE_OWNER_FILE}`))

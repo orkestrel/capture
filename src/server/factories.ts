@@ -3,8 +3,12 @@ import type {
 	CaptureCLIOptions,
 	CaptureDiscoveryInterface,
 	CaptureDiscoveryRunOptions,
+	CaptureFollowerInterface,
+	CaptureFollowerOptions,
 	CaptureIntegrityInterface,
 	CaptureIntegrityOptions,
+	CaptureNarratorInterface,
+	CaptureNarratorOptions,
 	CapturePreflightInterface,
 	CaptureReaderOptions,
 	CaptureRegistrarInterface,
@@ -16,7 +20,9 @@ import type {
 } from './types.js'
 import { CaptureCLI } from './CaptureCLI.js'
 import { CaptureDiscovery } from './CaptureDiscovery.js'
+import { CaptureFollower } from './CaptureFollower.js'
 import { CaptureIntegrity } from './CaptureIntegrity.js'
+import { CaptureNarrator } from './CaptureNarrator.js'
 import { CapturePreflight } from './CapturePreflight.js'
 import { CaptureRegistrar } from './CaptureRegistrar.js'
 import { CaptureRunner } from './CaptureRunner.js'
@@ -161,4 +167,37 @@ export function createCaptureRegistrar(
  */
 export function createCaptureCLI(options: CaptureCLIOptions = {}): CaptureCLIInterface {
 	return new CaptureCLI(options)
+}
+
+/**
+ * Creates a live stderr narrator respecting TTY, line, and silent display modes.
+ *
+ * @param options - Optional display mode, output handler, environment, column width, and TTY flag
+ * @returns A narrator whose `line`, `bar`, and `clear` narrate progress cleanly
+ *
+ * @example
+ * ```ts
+ * const narrator = createCaptureNarrator({ mode: 'line' })
+ * narrator.line('[stage selected] starting')
+ * ```
+ */
+export function createCaptureNarrator(
+	options: CaptureNarratorOptions = {},
+): CaptureNarratorInterface {
+	return new CaptureNarrator(options)
+}
+
+/**
+ * Creates an incremental progress follower for `capture progress --follow`.
+ *
+ * @param options - Workspace root, request directory, output handler, JSON/TTY options, and interval bound
+ * @returns A follower whose `follow` streams events until stage `end` and holder release
+ *
+ * @example
+ * ```ts
+ * const exit = await createCaptureFollower({ root: process.cwd(), requests: 'tmp/capture' }).follow()
+ * ```
+ */
+export function createCaptureFollower(options: CaptureFollowerOptions): CaptureFollowerInterface {
+	return new CaptureFollower(options)
 }

@@ -233,10 +233,11 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 		})
 		invocation.prepare()
 		const record = resolve(invocation.directory, CAPTURE_SURVIVORS_FILE)
-		const execution = invocation.spawn([OUTPUT], resolve(invocation.directory, 'child.log'), false)
+		const log = resolve(invocation.directory, 'child.log')
+		const execution = invocation.spawn([OUTPUT], log, false)
 		try {
 			await waitForCondition('the unconfirmed child is ready', () =>
-				fixture.stdout.join('').includes('ready'),
+				(fixture.scratch.read(log) ?? '').includes('ready'),
 			)
 			const denied = String(await invocation.release().catch((error: unknown) => error))
 			expect(denied).toContain('child termination was not confirmed')
@@ -379,13 +380,11 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 		const marker = resolve(fixture.scratch.path, RUNNER_REQUESTS, CAPTURE_OWNER_FILE)
 		const before = readFileSync(marker, 'utf8')
 		const record = resolve(invocation.directory, 'survivors.json')
-		const executions = ['first', 'second'].map((name) =>
-			invocation.spawn([OUTPUT], resolve(invocation.directory, `${name}.log`), false),
-		)
+		const logs = ['first', 'second'].map((name) => resolve(invocation.directory, `${name}.log`))
+		const executions = logs.map((log) => invocation.spawn([OUTPUT], log, false))
 		try {
-			await waitForCondition(
-				'both survivor children are ready',
-				() => fixture.stdout.join('').split('ready').length === 3,
+			await waitForCondition('both survivor children are ready', () =>
+				logs.every((log) => (fixture.scratch.read(log) ?? '').includes('ready')),
 			)
 			const pids = [...fixture.stdout.join('').matchAll(/pid=(\d+)/gu)].map((match) =>
 				Number(match[1]),
@@ -510,14 +509,11 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			for (const path of code === 'foreign' ? [marker] : []) writeFileSync(path, foreign)
 			const before = readFileSync(marker, 'utf8')
 			const record = resolve(invocation.directory, 'survivors.json')
-			const execution = invocation.spawn(
-				[OUTPUT],
-				resolve(invocation.directory, 'refusal.log'),
-				false,
-			)
+			const log = resolve(invocation.directory, 'refusal.log')
+			const execution = invocation.spawn([OUTPUT], log, false)
 			try {
 				await waitForCondition('the record-fault child is ready', () =>
-					fixture.stdout.join('').includes('ready'),
+					(fixture.scratch.read(log) ?? '').includes('ready'),
 				)
 				const failure: unknown = await invocation.release().catch((error: unknown) => error)
 				expect(failure).toMatchObject({
@@ -553,14 +549,11 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 		invocation.prepare()
 		const marker = resolve(fixture.scratch.path, RUNNER_REQUESTS, CAPTURE_OWNER_FILE)
 		const before = readFileSync(marker, 'utf8')
-		const execution = invocation.spawn(
-			[OUTPUT],
-			resolve(invocation.directory, 'missing.log'),
-			false,
-		)
+		const log = resolve(invocation.directory, 'missing.log')
+		const execution = invocation.spawn([OUTPUT], log, false)
 		try {
 			await waitForCondition('the missing-directory child is ready', () =>
-				fixture.stdout.join('').includes('ready'),
+				(fixture.scratch.read(log) ?? '').includes('ready'),
 			)
 			rmSync(invocation.directory, { recursive: true, force: true })
 			const record = resolve(invocation.directory, 'survivors.json')
@@ -976,10 +969,11 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			},
 		})
 		invocation.prepare()
-		const execution = invocation.spawn([OUTPUT], resolve(invocation.directory, 'retry.log'), false)
+		const log = resolve(invocation.directory, 'retry.log')
+		const execution = invocation.spawn([OUTPUT], log, false)
 		try {
 			await waitForCondition('the retry child is ready', () =>
-				fixture.stdout.join('').includes('ready'),
+				(fixture.scratch.read(log) ?? '').includes('ready'),
 			)
 			const pid = Number(/pid=(\d+)/u.exec(fixture.stdout.join(''))?.[1])
 			await expect(invocation.release()).rejects.toThrow(`process ${String(pid)}`)
@@ -1133,14 +1127,11 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 		const dead = await readExitedPid()
 		const invocation = fixture.next({ terminate: () => stopCaptureTree(dead) })
 		invocation.prepare()
-		const running = invocation.spawn(
-			[OUTPUT],
-			resolve(invocation.directory, 'unconfirmed.log'),
-			false,
-		)
+		const log = resolve(invocation.directory, 'unconfirmed.log')
+		const running = invocation.spawn([OUTPUT], log, false)
 		try {
 			await waitForCondition('the unconfirmed child is ready', () =>
-				fixture.stdout.join('').includes('ready'),
+				(fixture.scratch.read(log) ?? '').includes('ready'),
 			)
 			const pid = Number(/pid=(\d+)/u.exec(fixture.stdout.join(''))?.[1])
 			await expect(invocation.release()).rejects.toThrow(`process ${String(pid)}`)
@@ -1308,14 +1299,11 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 		const other = fixture.next()
 		fixture.invocation.prepare()
 		fixture.invocation.attach()
-		const running = fixture.invocation.spawn(
-			[OUTPUT],
-			resolve(fixture.invocation.directory, 'release-live.log'),
-			false,
-		)
+		const log = resolve(fixture.invocation.directory, 'release-live.log')
+		const running = fixture.invocation.spawn([OUTPUT], log, false)
 		try {
 			await waitForCondition('the release child is ready', () =>
-				fixture.stdout.join('').includes('ready'),
+				(fixture.scratch.read(log) ?? '').includes('ready'),
 			)
 			const pid = Number(/pid=(\d+)/u.exec(fixture.stdout.join(''))?.[1])
 			await fixture.invocation.release()
@@ -1387,17 +1375,16 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 
 	it('removes listeners and ends a real child when request removal fails during shutdown', async () => {
 		const fixture = new InvocationFixture({ core, server })
-		const { invocation, stdout } = fixture
+		const { invocation, scratch } = fixture
 		const before = [process.listenerCount('SIGINT'), process.listenerCount('SIGTERM')]
 		try {
 			invocation.prepare()
 			invocation.attach()
-			const running = invocation.spawn(
-				[OUTPUT],
-				resolve(invocation.directory, 'shutdown.log'),
-				false,
+			const log = resolve(invocation.directory, 'shutdown.log')
+			const running = invocation.spawn([OUTPUT], log, false)
+			await waitForCondition('the shutdown child is ready', () =>
+				(scratch.read(log) ?? '').includes('ready'),
 			)
-			await waitForCondition('the shutdown child is ready', () => stdout.join('').includes('ready'))
 			mkdirSync(invocation.request)
 			expect(() => process.emit('SIGINT')).not.toThrow()
 			await expect(invocation.release()).rejects.toMatchObject({ code: 'STAGE' })
@@ -1416,16 +1403,13 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 		try {
 			const { invocation, stdout, scratch } = fixture
 			invocation.prepare()
-			await withEnvironment(
+			const log = resolve(invocation.directory, 'environment.log')
+			const outcome = await withEnvironment(
 				{ Capture: 'old', capture_requests: 'wrong', CAPTURE_FIXTURE: 'inherited' },
-				() =>
-					invocation.spawn(
-						[OUTPUT, 'environment'],
-						resolve(invocation.directory, 'environment.log'),
-						true,
-					),
+				() => invocation.spawn([OUTPUT, 'environment'], log, true),
 			)
-			expect(parseJSON(stdout.join('').replace(/^pid=\d+\n/u, ''))).toEqual({
+			expect(stdout.join('')).toBe(`pid=${String(outcome.pid)}\n`)
+			expect(parseJSON(scratch.read(log) ?? '')).toEqual({
 				capture: [['CAPTURE', '1']],
 				requests: [['CAPTURE_REQUESTS', resolve(scratch.path, RUNNER_REQUESTS)]],
 				inherited: 'inherited',
@@ -1458,7 +1442,7 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
-	it('preserves split UTF-8, carriage returns, and absent final newlines in the tee', async () => {
+	it('routes child stdout only to the log while keeping stderr live and stdout pure', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		try {
 			const { invocation, stdout, stderr, scratch } = fixture
@@ -1466,7 +1450,7 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			const log = resolve(invocation.directory, 'bytes.log')
 			const outcome = await invocation.spawn([OUTPUT, 'bytes'], log, false)
 			expect(outcome.code).toBe(0)
-			expect(stdout.join('')).toBe(`pid=${String(outcome.pid)}\n€\rprogress\rcomplete`)
+			expect(stdout.join('')).toBe(`pid=${String(outcome.pid)}\n`)
 			expect(stderr.join('')).toBe('diagnostic\rno newline')
 			const text = scratch.read(log) ?? ''
 			for (const stream of ['€\rprogress\rcomplete', 'diagnostic\rno newline'])
@@ -1481,14 +1465,14 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 		}
 	})
 
-	it('flushes an incomplete final UTF-8 sequence at termination', async () => {
+	it('flushes an incomplete final UTF-8 sequence into the log without writing stdout', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		try {
 			const { invocation, stdout, scratch } = fixture
 			invocation.prepare()
 			const log = resolve(invocation.directory, 'partial.log')
 			const outcome = await invocation.spawn([OUTPUT, 'partial'], log, false)
-			expect(stdout.join('')).toBe(`pid=${String(outcome.pid)}\n\uFFFD`)
+			expect(stdout.join('')).toBe(`pid=${String(outcome.pid)}\n`)
 			expect(scratch.read(log)).toBe('\uFFFD')
 		} finally {
 			fixture.destroy()
@@ -1516,34 +1500,52 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 		}
 	})
 
-	it.each(['stdout', 'stderr'] as const)(
-		'refuses a %s writer failure despite session listener isolation',
-		async (stream) => {
-			const fixture = new InvocationFixture({ core, server })
-			const invocation = fixture.next({
-				[stream]: writeCaptureRefusedOutput.bind(undefined, fixture),
-			})
-			try {
-				invocation.prepare()
-				await expect(
-					invocation.spawn([OUTPUT, 'bytes'], resolve(invocation.directory, 'writer.log'), false),
-				).rejects.toMatchObject({
-					code: 'STAGE',
-					message: 'Capture child output could not be recorded',
-				})
-				const pid = Number(/pid=(\d+)/u.exec(fixture.stdout.join(''))?.[1])
-				await waitForCondition('the child with a failed writer is gone', () => !isRunning(pid))
-			} finally {
-				fixture.destroy()
-			}
-		},
-	)
-
-	it('refuses a writer failure on the flushed final sequence', async () => {
+	it('refuses a stderr writer failure despite session listener isolation while keeping stdout pure after pid', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		const invocation = fixture.next({
-			stdout: (text: string) => {
-				if (text !== '' && !text.startsWith('pid=')) throw new Error('writer refused')
+			stderr: writeCaptureRefusedOutput.bind(undefined, fixture),
+		})
+		try {
+			invocation.prepare()
+			await expect(
+				invocation.spawn([OUTPUT, 'bytes'], resolve(invocation.directory, 'writer.log'), false),
+			).rejects.toMatchObject({
+				code: 'STAGE',
+				message: 'Capture child output could not be recorded',
+			})
+			const pid = Number(/pid=(\d+)/u.exec(fixture.stdout.join(''))?.[1])
+			await waitForCondition('the child with a failed writer is gone', () => !isRunning(pid))
+		} finally {
+			fixture.destroy()
+		}
+		const cleanFixture = new InvocationFixture({ core, server })
+		const cleanInvocation = cleanFixture.next({
+			stdout: writeCaptureRefusedOutput.bind(undefined, cleanFixture),
+		})
+		try {
+			cleanInvocation.prepare()
+			const outcome = await cleanInvocation.spawn(
+				[OUTPUT, 'bytes'],
+				resolve(cleanInvocation.directory, 'pure-stdout.log'),
+				false,
+			)
+			expect(outcome.code).toBe(0)
+			expect(cleanFixture.stdout.join('')).toBe(`pid=${String(outcome.pid)}\n`)
+		} finally {
+			cleanFixture.destroy()
+		}
+	})
+
+	it('refuses a log append failure on the flushed final sequence', async () => {
+		const fixture = new InvocationFixture({ core, server })
+		const invocation = fixture.next({
+			stdout: (text) => {
+				fixture.stdout.push(text)
+				if (text.startsWith('pid=')) {
+					const log = resolve(invocation.directory, 'tail.log')
+					rmSync(log)
+					mkdirSync(log)
+				}
 			},
 		})
 		try {
@@ -1588,17 +1590,14 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 
 	it('ends a child and its descendant together on interruption', async () => {
 		const fixture = new InvocationFixture({ core, server })
-		const { invocation, stdout, scratch } = fixture
+		const { invocation, scratch } = fixture
 		try {
 			invocation.prepare()
 			invocation.attach()
-			const execution = invocation.spawn(
-				[OUTPUT, 'tree'],
-				resolve(invocation.directory, 'tree.log'),
-				false,
-			)
+			const log = resolve(invocation.directory, 'tree.log')
+			const execution = invocation.spawn([OUTPUT, 'tree'], log, false)
 			await waitForCondition('the descendant is ready', () =>
-				stdout.join('').includes('descendant='),
+				(scratch.read(log) ?? '').includes('descendant='),
 			)
 			const descendant: unknown = parseJSON(scratch.read('descendant.json') ?? '')
 			expect(isNumber(descendant)).toBe(true)
@@ -1641,21 +1640,17 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 
 	it('keeps interruption ahead of a still-armed deadline', async () => {
 		const fixture = new InvocationFixture({ core, server })
-		const invocation = fixture.next({
-			stdout: (text) => {
-				fixture.stdout.push(text)
-				if (text.includes('ready')) process.emit('SIGINT')
-			},
-		})
+		const { invocation, scratch } = fixture
 		try {
 			invocation.prepare()
 			invocation.attach()
-			const outcome = await invocation.spawn(
-				[OUTPUT],
-				resolve(invocation.directory, 'interrupt-first.log'),
-				false,
-				10_000,
+			const log = resolve(invocation.directory, 'interrupt-first.log')
+			const execution = invocation.spawn([OUTPUT], log, false, 10_000)
+			await waitForCondition('the interrupt-first child is ready', () =>
+				(scratch.read(log) ?? '').includes('ready'),
 			)
+			process.emit('SIGINT')
+			const outcome = await execution
 			expect(outcome.expired).toBeUndefined()
 			expect(invocation.interrupted).toBe(true)
 		} finally {
@@ -1669,22 +1664,18 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 		'retains deadline expiry when an interrupt arrives during the POSIX grace window',
 		async () => {
 			const fixture = new InvocationFixture({ core, server })
-			const invocation = fixture.next({
-				stdout: (text) => {
-					fixture.stdout.push(text)
-					if (text.includes('terminating')) process.emit('SIGINT')
-				},
-			})
+			const { invocation, scratch } = fixture
 			try {
 				invocation.prepare()
 				invocation.attach()
-				const outcome = await invocation.spawn(
-					[OUTPUT, 'grace'],
-					resolve(invocation.directory, 'deadline-first.log'),
-					false,
-					1_500,
+				const log = resolve(invocation.directory, 'deadline-first.log')
+				const execution = invocation.spawn([OUTPUT, 'grace'], log, false, 1_500)
+				await waitForCondition('the grace child is terminating', () =>
+					(scratch.read(log) ?? '').includes('terminating'),
 				)
-				expect(fixture.stdout.join('')).toContain('terminating')
+				process.emit('SIGINT')
+				const outcome = await execution
+				expect(scratch.read(log) ?? '').toContain('terminating')
 				expect(outcome.expired).toBe(true)
 				expect(invocation.interrupted).toBe(true)
 			} finally {
@@ -1767,7 +1758,7 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 		}
 	})
 
-	it('tees child output to both writers and the log, runs the child in the workspace, and reports its exit', async () => {
+	it('writes child stdout to the log alone while streaming stderr live and keeping stdout pure', async () => {
 		const fixture = new InvocationFixture({ core, server })
 		try {
 			const { invocation, scratch, stdout, stderr } = fixture
@@ -1776,19 +1767,16 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			expect(invocation.launched(log)).toBe(false)
 			const outcome = await invocation.spawn([REPORTER, '3'], log, false)
 			expect(outcome).toEqual({ code: 3, signal: null, pid: expect.any(Number) })
-			expect(stdout.join('')).toContain(`pid=${String(outcome.pid)}\n`)
+			expect(stdout.join('')).toBe(`pid=${String(outcome.pid)}\n`)
 			expect(invocation.launched(log)).toBe(true)
-			expect(stdout.join('')).toMatch(/^pid=\d+\n/u)
-			// The child reads the request directory the runner publishes to, so a wrapper never repeats it.
-			expect(parseJSON(stdout.join('').split(/\r\n|\n/u)[1] ?? '')).toEqual({
+			expect(stderr.join('')).toBe('reporter stderr\n')
+			const text = scratch.read(log) ?? ''
+			expect(text).toContain('reporter stderr')
+			expect(parseJSON(text.replace('reporter stderr\n', ''))).toEqual({
 				cwd: realpathSync(scratch.path),
 				capture: [],
 				requests: resolve(scratch.path, RUNNER_REQUESTS),
 			})
-			expect(stderr.join('')).toBe('reporter stderr\n')
-			const text = scratch.read(log) ?? ''
-			expect(text).toContain('reporter stderr')
-			expect(text).toContain('"capture":[]')
 		} finally {
 			fixture.destroy()
 		}
@@ -1802,14 +1790,18 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 		async ({ capture, expected }) => {
 			const fixture = new InvocationFixture({ core, server })
 			try {
-				const { invocation, stdout } = fixture
+				const { invocation, scratch, stdout } = fixture
 				invocation.prepare()
-				await withEnvironment({ Capture: 'old' }, () =>
-					invocation.spawn([REPORTER], resolve(invocation.directory, 'fold.log'), capture),
+				const log = resolve(invocation.directory, 'fold.log')
+				const outcome = await withEnvironment({ Capture: 'old' }, () =>
+					invocation.spawn([REPORTER], log, capture),
 				)
-				expect(parseJSON(stdout.join('').split(/\r\n|\n/u)[1] ?? '')).toMatchObject({
-					capture: expected,
-				})
+				expect(stdout.join('')).toBe(`pid=${String(outcome.pid)}\n`)
+				expect(parseJSON((scratch.read(log) ?? '').replace('reporter stderr\n', ''))).toMatchObject(
+					{
+						capture: expected,
+					},
+				)
 			} finally {
 				fixture.destroy()
 			}
@@ -1827,13 +1819,10 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 				(before[0] ?? 0) + 1,
 				(before[1] ?? 0) + 1,
 			])
-			const execution = invocation.spawn(
-				[SLEEPER],
-				resolve(invocation.directory, 'sleep.log'),
-				false,
-			)
+			const log = resolve(invocation.directory, 'sleep.log')
+			const execution = invocation.spawn([SLEEPER], log, false)
 			await waitForCondition('the sleeper reports ready', () =>
-				stdout.join('').includes('descendant ready'),
+				(scratch.read(log) ?? '').includes('descendant ready'),
 			)
 			const pid = Number(/pid=(\d+)/u.exec(stdout.join(''))?.[1])
 			expect(isRunning(pid)).toBe(true)

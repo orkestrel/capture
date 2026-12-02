@@ -268,9 +268,7 @@ export class CaptureInvocation implements CaptureInvocationInterface {
 				signal,
 				on: {
 					stdout: (bytes) => {
-						const text = decoder.write(Buffer.from(bytes))
-						this.#options.stdout(text)
-						appendFileSync(log, text)
+						appendFileSync(log, decoder.write(Buffer.from(bytes)))
 					},
 					stderr: (text) => {
 						this.#options.stderr(text)
@@ -304,7 +302,6 @@ export class CaptureInvocation implements CaptureInvocationInterface {
 				// The tail is written outside the session's listener isolation, so its failure joins the same refusal.
 				try {
 					if (tail !== '') {
-						this.#options.stdout(tail)
 						appendFileSync(log, tail)
 					}
 				} catch (error) {

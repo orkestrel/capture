@@ -1,4 +1,5 @@
 import type {
+	CaptureNarratorInterface,
 	CapturePicture,
 	CapturePreflightResult,
 	CaptureSheetCell,
@@ -22,6 +23,7 @@ import {
 	CAPTURE_DEFAULTS,
 } from './constants.js'
 import { CaptureInvocation } from './CaptureInvocation.js'
+import { CaptureNarrator } from './CaptureNarrator.js'
 import { CapturePreflight } from './CapturePreflight.js'
 import {
 	buildCaptureReaderReport,
@@ -29,6 +31,7 @@ import {
 	computeCaptureComposite,
 	encodeCapturePicture,
 	normalizeSlashes,
+	renderCaptureSheet,
 	resolveCapturePhysical,
 	resolveCaptureSheetIdentity,
 	splitCapturePages,
@@ -58,6 +61,7 @@ export class CaptureSheets implements CaptureSheetsInterface {
 	readonly #options: CaptureSheetOptions
 	readonly #stdout: CaptureWriteHandler
 	readonly #stderr: CaptureWriteHandler
+	readonly #narrator: CaptureNarratorInterface
 
 	/**
 	 * Binds a read selection and an output directory.
@@ -68,6 +72,15 @@ export class CaptureSheets implements CaptureSheetsInterface {
 		this.#options = options
 		this.#stdout = options.reader.stdout ?? process.stdout.write.bind(process.stdout)
 		this.#stderr = options.reader.stderr ?? process.stderr.write.bind(process.stderr)
+		this.#narrator = new CaptureNarrator({
+			...(options.reader.progress === undefined ? {} : { mode: options.reader.progress }),
+			...(options.reader.environment === undefined
+				? {}
+				: { environment: options.reader.environment }),
+			...(options.reader.stderr === undefined ? {} : { stream: options.reader.stderr }),
+			...(options.reader.tty === undefined ? {} : { tty: options.reader.tty }),
+			...(options.reader.columns === undefined ? {} : { columns: options.reader.columns }),
+		})
 	}
 
 	/**
@@ -120,6 +133,12 @@ export class CaptureSheets implements CaptureSheetsInterface {
 				CAPTURE_SHEET.gap,
 			)
 			const sheets = pages.map((page, index): CaptureSheetPage => {
+				const file = `${CAPTURE_SHEET_FILES.prefix}${String(index + 1).padStart(CAPTURE_SHEET_FILES.digits, '0')}.png`
+				this.#narrator.bar(
+					renderCaptureSheet(index + 1, pages.length, file),
+					index + 1,
+					pages.length,
+				)
 				const rows = page.map(({ pair }): CaptureSheetRow => {
 					const groups = pair.map((group): CaptureSheetGroup => ({
 						...group,
@@ -138,7 +157,7 @@ export class CaptureSheets implements CaptureSheetsInterface {
 					}
 				})
 				return {
-					file: `${CAPTURE_SHEET_FILES.prefix}${String(index + 1).padStart(CAPTURE_SHEET_FILES.digits, '0')}.png`,
+					file,
 					rows,
 					picture: composeCapturePictures(
 						rows.map((row) => row.picture),
@@ -147,6 +166,9 @@ export class CaptureSheets implements CaptureSheetsInterface {
 					),
 				}
 			})
+			if (sheets.length > 0 && this.#narrator.mode === 'tty') {
+				this.#narrator.line(renderCaptureSheet(sheets.length, sheets.length))
+			}
 			const output = this.#output(result)
 			mkdirSync(output)
 			for (const sheet of sheets)
@@ -182,6 +204,7 @@ export class CaptureSheets implements CaptureSheetsInterface {
 				? CAPTURE_EXIT.failed
 				: CAPTURE_EXIT.passed
 		} catch (error) {
+			this.#narrator.clear()
 			this.#stderr(`${describeCaptureError(error)}\n`)
 			return resolveCaptureExit(error)
 		}

@@ -334,10 +334,12 @@ describe(
 						'light-1280',
 						...buildCaptureSheetArguments(command, 'desktop-sheets'),
 					])
-					expect({ status: result.status, stderr: result.stderr }).toEqual({
-						status: 1,
-						stderr: '',
-					})
+					expect(result.status).toBe(1)
+					expect(
+						command === 'preflight'
+							? result.stderr === ''
+							: result.stderr.includes('[sheets 1/1] sheet-001.png'),
+					).toBe(true)
 					expect(result.stdout).toContain('"status":"missing"')
 					expect(result.stdout).toContain('mail-screen--light-1280.png')
 				} finally {

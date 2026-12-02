@@ -1,6 +1,6 @@
 {
 	"name": "@orkestrel/capture",
-	"version": "0.0.14",
+	"version": "0.0.15",
 	"description": "Evidence protocol, integrity engine, and runner that stamp browser journey frames with source provenance and classify their freshness.",
 	"keywords": [
 		"browser",
@@ -94,7 +94,9 @@
 		"prepublishOnly": "npm run format:check && npm run lint:check && npm run check && npm run build && npm test && npm run test:distribution -- --mode release"
 	},
 	"dependencies": {
+		"@orkestrel/console": "^0.0.25",
 		"@orkestrel/contract": "^0.0.28",
+		"@orkestrel/ndjson": "^0.0.21",
 		"@orkestrel/process": "^0.0.24",
 		"@orkestrel/timeout": "^0.0.21"
 	},
@@ -103,7 +105,7 @@
 		"@orkestrel/guide": "^0.0.36",
 		"@orkestrel/probe": "^0.0.34",
 		"@orkestrel/scaffold": "^0.0.152",
-		"@orkestrel/test": "^0.0.50",
+		"@orkestrel/test": "^0.0.51",
 		"@types/node": "^24.19.4",
 		"@vitest/browser-playwright": "^5.0.5",
 		"oxfmt": "^0.81.0",
@@ -114,7 +116,7 @@
 		"vitest": "^5.1.2"
 	},
 	"peerDependencies": {
-		"@orkestrel/test": "~0.0.41",
+		"@orkestrel/test": "^0.0.51",
 		"@vitest/browser-playwright": "^5.0.5",
 		"playwright": "^1.65.0",
 		"vite": "^8.3.8",

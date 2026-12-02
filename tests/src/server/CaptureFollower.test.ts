@@ -1,0 +1,282 @@
+import { parseJSON } from '@orkestrel/contract'
+import { waitForCondition } from '@orkestrel/test'
+import { createScratch } from '@orkestrel/test/server'
+import { CAPTURE_VERSION } from '@src/core'
+import { CAPTURE_DEFAULTS, CaptureFollower, createCaptureFollower } from '@src/server'
+import { describe, expect, it } from 'vitest'
+
+describe('CaptureFollower', () => {
+	it('constructs through the server factory and refuses an empty workspace', async () => {
+		const scratch = createScratch({ prefix: 'follower-empty-' })
+		try {
+			const follower = createCaptureFollower({
+				root: scratch.path,
+				requests: CAPTURE_DEFAULTS.requests,
+			})
+			expect(follower).toBeInstanceOf(CaptureFollower)
+			await expect(follower.follow()).rejects.toMatchObject({
+				code: 'STAGE',
+				message: expect.stringContaining('No stage has written a progress file'),
+			})
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('tails partial NDJSON lines across stages, surfaces Journal span steps, and settles on holder release', async () => {
+		const scratch = createScratch({ prefix: 'follower-multi-' })
+		const stdout: string[] = []
+		const request = `${CAPTURE_DEFAULTS.requests}/selection-${String(process.pid)}.json`
+		const narrowFile = `${CAPTURE_DEFAULTS.requests}/runs/run-1/narrow.progress.jsonl`
+		const restFile = `${CAPTURE_DEFAULTS.requests}/runs/run-1/rest.progress.jsonl`
+		try {
+			scratch.write(
+				request,
+				JSON.stringify({
+					version: CAPTURE_VERSION,
+					id: 'run-1',
+					stage: 'narrow',
+					config: CAPTURE_DEFAULTS.config,
+					pid: process.pid,
+					command: 'journey',
+					selector: 'pages:mail',
+					variants: ['light-390'],
+					args: [],
+				}),
+			)
+			const ready = JSON.stringify({
+				event: 'ready',
+				project: 'journey:light-390',
+				id: 'case-1',
+				name: 'opens inbox',
+				time: 5,
+				pid: process.pid,
+			})
+			const splitIndex = Math.floor(ready.length / 2)
+			scratch.write(
+				narrowFile,
+				`${JSON.stringify({ event: 'init', version: 2, wall: 1000, bail: 1, time: 0, pid: process.pid })}\n${ready.slice(0, splitIndex)}`,
+			)
+			const following = createCaptureFollower({
+				root: scratch.path,
+				requests: CAPTURE_DEFAULTS.requests,
+				stdout: (text) => stdout.push(text),
+				interval: 20,
+				progress: 'line',
+			}).follow()
+			await waitForCondition('follow opens stage header', () =>
+				stdout.join('').includes(`follow ${narrowFile} (pages:mail: light-390)`),
+			)
+			expect(stdout.join('')).not.toContain('opens inbox')
+			scratch.write(
+				narrowFile,
+				`${scratch.read(narrowFile) ?? ''}${ready.slice(splitIndex)}\n${JSON.stringify({
+					event: 'span',
+					category: 'journey',
+					label: 'step',
+					phase: 'act',
+					step: 'click Inbox',
+					detail: 'nav',
+					duration: 9,
+					project: 'journey:light-390',
+					id: 'case-1',
+					time: 12,
+					pid: process.pid,
+				})}\n${JSON.stringify({
+					event: 'case',
+					project: 'journey:light-390',
+					module: 'mail.test.ts',
+					id: 'case-1',
+					name: 'opens inbox',
+					state: 'passed',
+					duration: 15,
+					time: 20,
+					pid: process.pid,
+				})}\n${JSON.stringify({
+					event: 'end',
+					reason: 'passed',
+					overhead: 1,
+					unhandled: [],
+					time: 25,
+					pid: process.pid,
+				})}\n`,
+			)
+			await waitForCondition('follow surfaces Journal span step', () =>
+				stdout.join('').includes('click Inbox -> nav'),
+			)
+			scratch.write(
+				request,
+				JSON.stringify({
+					version: CAPTURE_VERSION,
+					id: 'run-1',
+					stage: 'rest',
+					config: CAPTURE_DEFAULTS.config,
+					pid: process.pid,
+					command: 'journey',
+					selector: 'pages:mail',
+					variants: ['dark-1280'],
+					args: [],
+				}),
+			)
+			scratch.write(
+				restFile,
+				`${JSON.stringify({ event: 'init', version: 2, wall: 2000, bail: 1, time: 0, pid: process.pid })}\n${JSON.stringify(
+					{
+						event: 'end',
+						reason: 'passed',
+						overhead: 1,
+						unhandled: [],
+						time: 30,
+						pid: process.pid,
+					},
+				)}\n`,
+			)
+			await waitForCondition('follow switches to rest stage', () =>
+				stdout.join('').includes(`follow ${restFile} (pages:mail: dark-1280)`),
+			)
+			scratch.remove(request)
+			expect(await following).toBe(0)
+			const text = stdout.join('')
+			expect(text).toContain('span [journey:light-390 | pages:mail] opens inbox: [act] click Inbox')
+			expect(text).not.toContain('\r')
+			expect(text).not.toContain('\x1b')
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('emits JSON interruption record when the writer exits without end and no holder remains', async () => {
+		const scratch = createScratch({ prefix: 'follower-dead-' })
+		const stdout: string[] = []
+		const file = `${CAPTURE_DEFAULTS.requests}/runs/run-1/selected.progress.jsonl`
+		try {
+			scratch.write(
+				file,
+				`${JSON.stringify({ event: 'init', version: 2, wall: 1000, bail: 1, time: 0, pid: 999999 })}\n`,
+			)
+			const exit = await createCaptureFollower({
+				root: scratch.path,
+				requests: CAPTURE_DEFAULTS.requests,
+				stdout: (text) => stdout.push(text),
+				json: true,
+				interval: 20,
+				alive: () => false,
+			}).follow()
+			expect(exit).toBe(0)
+			const records = stdout
+				.join('')
+				.trim()
+				.split('\n')
+				.map((line) => parseJSON(line))
+			expect(records).toHaveLength(2)
+			expect(records[1]).toEqual({ file, interrupted: true })
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('settles exit 0 when an empty or partial progress file has no init line and its holder releases', async () => {
+		const scratch = createScratch({ prefix: 'follower-partial-' })
+		const stdout: string[] = []
+		const request = `${CAPTURE_DEFAULTS.requests}/selection-${String(process.pid)}.json`
+		const file = `${CAPTURE_DEFAULTS.requests}/runs/run-1/selected.progress.jsonl`
+		try {
+			scratch.write(
+				request,
+				JSON.stringify({
+					version: CAPTURE_VERSION,
+					id: 'run-1',
+					stage: 'selected',
+					config: CAPTURE_DEFAULTS.config,
+					pid: process.pid,
+					command: 'journey',
+					selector: 'pages:mail',
+					variants: ['light-390'],
+					args: [],
+				}),
+			)
+			scratch.write(file, '{"event":"init","version":2')
+			const following = createCaptureFollower({
+				root: scratch.path,
+				requests: CAPTURE_DEFAULTS.requests,
+				stdout: (text) => stdout.push(text),
+				interval: 20,
+				progress: 'line',
+			}).follow()
+			await waitForCondition('follow opens partial file', () =>
+				stdout.join('').includes(`follow ${file}`),
+			)
+			scratch.remove(request)
+			expect(await following).toBe(0)
+			expect(stdout.join('')).toContain(`interrupted ${file}`)
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('reads multi-chunk files past 64 KiB, skips oversized lines past lineBytes, and redacts rendered text', async () => {
+		const scratch = createScratch({ prefix: 'follower-bounded-' })
+		const stdout: string[] = []
+		const file = `${CAPTURE_DEFAULTS.requests}/runs/run-1/selected.progress.jsonl`
+		try {
+			const oversized = `{"event":"span","detail":"${'x'.repeat(1_050_000)}"}\n`
+			const padLines = Array.from({ length: 450 }, (_, index) =>
+				JSON.stringify({
+					event: 'span',
+					category: 'journey',
+					label: 'step',
+					phase: 'act',
+					step: `step-${String(index)} ${'a'.repeat(140)}`,
+					project: 'journey:wide',
+					time: index + 1,
+					pid: process.pid,
+				}),
+			)
+			const lines = [
+				JSON.stringify({
+					event: 'init',
+					version: 2,
+					wall: 1000,
+					bail: 1,
+					time: 0,
+					pid: process.pid,
+				}),
+				...padLines,
+				oversized.trimEnd(),
+				JSON.stringify({
+					event: 'ready',
+					project: 'journey:wide',
+					id: 'c1',
+					name: 'Bearer super-secret-token\r\x1b[31mnext',
+					time: 500,
+					pid: process.pid,
+				}),
+				JSON.stringify({
+					event: 'end',
+					reason: 'passed',
+					overhead: 1,
+					unhandled: [],
+					time: 510,
+					pid: process.pid,
+				}),
+			]
+			scratch.write(file, `${lines.join('\n')}\n`)
+			const exit = await createCaptureFollower({
+				root: scratch.path,
+				requests: CAPTURE_DEFAULTS.requests,
+				stdout: (text) => stdout.push(text),
+				interval: 20,
+				progress: 'line',
+			}).follow()
+			expect(exit).toBe(0)
+			const text = stdout.join('')
+			expect(text).toContain('Bearer [REDACTED]')
+			expect(text).not.toContain('super-secret-token')
+			expect(text).not.toContain('\r')
+			expect(text).not.toContain('\x1b')
+			expect(text).toContain('step-449')
+		} finally {
+			scratch.destroy()
+		}
+	})
+})
