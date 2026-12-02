@@ -138,7 +138,7 @@ export class CaptureIntegrity implements CaptureIntegrityInterface {
 	 * Binds the engine to an explicit workspace and host portfolio mapping.
 	 *
 	 * @param options - The workspace, evidence paths, authorized physical roots, and optional file hash
-	 * @throws Thrown when the root is not absolute, a path escapes the root, or a portfolio is invalid.
+	 * @throws Thrown when the root is not absolute, a path resolves outside the root, or a portfolio is invalid.
 	 */
 	constructor(options: CaptureIntegrityOptions) {
 		if (!isAbsolute(options.root))
@@ -275,7 +275,7 @@ export class CaptureIntegrity implements CaptureIntegrityInterface {
 				code: 'STAGE',
 				context: { code: outcome.code, signal: outcome.signal },
 			})
-		// The record pass reads each file once; the final check below rereads disk with its own memo.
+		// The record pass reads each file once; the following final check rereads disk with its own memo.
 		const snapshots = new Map<string, CaptureFileSnapshot | undefined>()
 		const digests = new Map<string, CaptureDigest>()
 		const stable = new Map<string, true>()
@@ -605,7 +605,7 @@ export class CaptureIntegrity implements CaptureIntegrityInterface {
 					shared.digest !== stamp.shared.digest
 				)
 					findings.push({
-						status: 'stale-shared',
+						status: 'drifted',
 						reason: 'Shared source patterns, membership, or hashes changed',
 					})
 				if (
@@ -616,7 +616,7 @@ export class CaptureIntegrity implements CaptureIntegrityInterface {
 					)
 				)
 					findings.push({
-						status: 'stale-own',
+						status: 'stale',
 						reason: 'Own source patterns, membership, or hashes changed',
 					})
 				if (
@@ -795,7 +795,7 @@ export class CaptureIntegrity implements CaptureIntegrityInterface {
 		)
 		const replaced = new Set(receipts.map((entry) => entry.run.file))
 		const merged = [...previous.filter((entry) => !replaced.has(entry.run.file)), ...receipts]
-		// Keep one lineage origin and the latest collection per producing variant.
+		// Keep one lineage origin and the last collection per producing variant.
 		return merged.filter(
 			(entry, index) =>
 				merged.findIndex((candidate) => candidate.variant === entry.variant) === index ||

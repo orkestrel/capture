@@ -241,8 +241,8 @@ describe(
 				expect(changed).toMatchObject({ code: 1 })
 				expect(readConsumerReport(changed.stdout, 'INTEGRITY')).toMatchObject({
 					entries: [
-						expect.objectContaining({ status: 'stale-own' }),
-						expect.objectContaining({ status: 'stale-own' }),
+						expect.objectContaining({ status: 'stale' }),
+						expect.objectContaining({ status: 'stale' }),
 					],
 				})
 			} finally {

@@ -790,8 +790,8 @@ describe('CaptureRunner', { timeout: FIXTURE_TIMEOUT }, () => {
 
 		it('preserves a live runner request, prunes a dead one and its temporary file, and removes its own', async () => {
 			const live = await startSleeper()
-			const held = `${base.requests}/journey-selection-${String(live.pid)}`
-			const dead = `${base.requests}/journey-selection-${String(await readExitedPid())}`
+			const held = `${base.requests}/selection-${String(live.pid)}`
+			const dead = `${base.requests}/selection-${String(await readExitedPid())}`
 			try {
 				base.write(`${held}.json`, 'live request bytes\n')
 				base.write(`${held}.json.tmp`, 'live temporary bytes\n')
@@ -802,9 +802,9 @@ describe('CaptureRunner', { timeout: FIXTURE_TIMEOUT }, () => {
 				const names = readdirSync(resolve(base.root, base.requests))
 				expect(base.read(`${held}.json`).toString('utf8')).toBe('live request bytes\n')
 				expect(base.read(`${held}.json.tmp`).toString('utf8')).toBe('live temporary bytes\n')
-				expect(
-					names.filter((name) => name.startsWith(`journey-selection-${String(process.pid)}`)),
-				).toEqual([])
+				expect(names.filter((name) => name.startsWith(`selection-${String(process.pid)}`))).toEqual(
+					[],
+				)
 				const deadName = dead.slice(dead.lastIndexOf('/') + 1)
 				expect(names).not.toContain(`${deadName}.json`)
 				expect(names).not.toContain(`${deadName}.json.tmp`)
@@ -1008,7 +1008,7 @@ describe('CaptureRunner', { timeout: FIXTURE_TIMEOUT }, () => {
 				const noncurrent = await fixture.run('stale', ['pages:mail', '--variant', COMPOSED_FIRST])
 				expect(noncurrent.code).toBe(1)
 				const statuses = readCaptureRunnerStatuses(noncurrent.stdout)
-				expect(new Set(statuses)).toEqual(new Set(['stale-own']))
+				expect(new Set(statuses)).toEqual(new Set(['stale']))
 				expect(noncurrent.stdout).not.toMatch(STAGE_LINE)
 			} finally {
 				fixture.destroy()
@@ -1814,7 +1814,7 @@ describe('CaptureRunner', { timeout: FIXTURE_TIMEOUT }, () => {
 			for (const run of runs) expect(run.stderr).toContain('light-1440')
 		})
 
-		it.each(['stale-own', 'stale-shared'] as const)(
+		it.each(['stale', 'drifted'] as const)(
 			'prints the frames refresh without --state or --variant after the %s reading of a state, and the frames run clears it',
 			async (status) => {
 				const fixture = new ComposedFixture({ core, server })

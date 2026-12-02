@@ -803,17 +803,17 @@ describe('resolveCaptureStatus', () => {
 	it('chooses the highest-precedence classification and defaults to current', () => {
 		expect(resolveCaptureStatus([])).toBe('current')
 		expect(resolveCaptureStatus(['current'])).toBe('current')
-		expect(resolveCaptureStatus(['stale-own'])).toBe('stale-own')
-		expect(resolveCaptureStatus(['stale-own', 'stale-shared'])).toBe('stale-shared')
-		expect(resolveCaptureStatus(['stale-shared', 'unstamped', 'stale-own'])).toBe('unstamped')
+		expect(resolveCaptureStatus(['stale'])).toBe('stale')
+		expect(resolveCaptureStatus(['stale', 'drifted'])).toBe('drifted')
+		expect(resolveCaptureStatus(['drifted', 'unstamped', 'stale'])).toBe('unstamped')
 		expect(resolveCaptureStatus(['missing', 'unstamped'])).toBe('missing')
 		expect(resolveCaptureStatus(['orphan', 'missing'])).toBe('orphan')
-		expect(resolveCaptureStatus(['stale-own', 'duplicate', 'orphan'])).toBe('duplicate')
+		expect(resolveCaptureStatus(['stale', 'duplicate', 'orphan'])).toBe('duplicate')
 	})
 
 	it('ignores the order in which findings arrive', () => {
-		expect(resolveCaptureStatus(['missing', 'stale-own'])).toBe(
-			resolveCaptureStatus(['stale-own', 'missing']),
+		expect(resolveCaptureStatus(['missing', 'stale'])).toBe(
+			resolveCaptureStatus(['stale', 'missing']),
 		)
 	})
 })

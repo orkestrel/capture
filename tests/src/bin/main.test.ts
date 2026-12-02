@@ -355,7 +355,7 @@ describe('capture executable', { timeout: FIXTURE_TIMEOUT }, () => {
 				expect(stdout.join('')).not.toContain('capture rest:')
 				expect(
 					readdirSync(resolve(fixture.root, fixture.requests)).filter((name) =>
-						name.startsWith('journey-selection'),
+						name.startsWith('selection'),
 					),
 				).toEqual([])
 				expect(readFixtureManifest(fixture.root)).toBe(before)

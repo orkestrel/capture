@@ -546,7 +546,7 @@ export function validateCaptureRun(run: CaptureRun, report: CaptureReport, proje
  *
  * @example
  * ```ts
- * resolveCaptureStatus(['stale-own', 'missing']) // 'missing'
+ * resolveCaptureStatus(['stale', 'missing']) // 'missing'
  * resolveCaptureStatus([]) // 'current'
  * ```
  */

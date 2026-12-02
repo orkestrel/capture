@@ -47,7 +47,7 @@ describe('freshness decision matrix', () => {
 	})
 
 	it('covers every declared boolean value across all six condition columns', () => {
-		const columns = ['duplicate', 'orphan', 'missing', 'unstamped', 'staleShared', 'staleOwn']
+		const columns = ['duplicate', 'orphan', 'missing', 'unstamped', 'drifted', 'stale']
 		const findings = columns.flatMap((column) =>
 			scanMatrixUnlisted(FRESHNESS_MATRIX, column, [false, true]),
 		)
@@ -69,8 +69,8 @@ describe('freshness decision matrix', () => {
 			[/\borphan\b/i, ['orphan']],
 			[/\bmissing\b/i, ['missing']],
 			[/\bunstamped\b/i, ['unstamped']],
-			[/\bstale-shared\b/i, ['staleShared']],
-			[/\bstale-own\b/i, ['staleOwn']],
+			[/\bdrifted\b/i, ['drifted']],
+			[/\bstale\b/i, ['stale']],
 		])
 		expect(findings).toEqual([])
 	})

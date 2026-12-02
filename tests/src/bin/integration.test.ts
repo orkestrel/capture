@@ -60,9 +60,9 @@ describe('discovery through a real Vitest and a real wrapper', { timeout: FIXTUR
 			for (const file of ['collected.txt', 'setup.txt', 'initialized.txt'])
 				expect(scratch.has(file)).toBe(false)
 			expect(scratch.has('out')).toBe(false)
-			expect(
-				scratch.has(`${CAPTURE_REAL_REQUESTS}/journey-selection-${String(process.pid)}.json`),
-			).toBe(false)
+			expect(scratch.has(`${CAPTURE_REAL_REQUESTS}/selection-${String(process.pid)}.json`)).toBe(
+				false,
+			)
 		} finally {
 			scratch.destroy()
 		}

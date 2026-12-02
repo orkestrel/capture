@@ -371,7 +371,7 @@ export function readCaptureHeld(root: string, requests = COMPOSED_REQUESTS): rea
 		? []
 		: readdirSync(resolve(root, requests)).filter(
 				(name) =>
-					name.startsWith('journey-selection') ||
+					name.startsWith('selection') ||
 					name === '.capture-owner' ||
 					name.startsWith('.capture-owner.'),
 			)
@@ -540,12 +540,12 @@ export const COLLECTION_MEMBERS = Object.freeze(['run', 'report'] as const)
 export const STALE_CHANGES = Object.freeze([
 	{ change: 'missing', status: 'missing' },
 	{ change: 'unstamped', status: 'unstamped' },
-	{ change: 'own-bytes', status: 'stale-own' },
-	{ change: 'own-add', status: 'stale-own' },
-	{ change: 'own-remove', status: 'stale-own' },
-	{ change: 'shared-bytes', status: 'stale-shared' },
-	{ change: 'shared-add', status: 'stale-shared' },
-	{ change: 'shared-remove', status: 'stale-shared' },
+	{ change: 'own-bytes', status: 'stale' },
+	{ change: 'own-add', status: 'stale' },
+	{ change: 'own-remove', status: 'stale' },
+	{ change: 'shared-bytes', status: 'drifted' },
+	{ change: 'shared-add', status: 'drifted' },
+	{ change: 'shared-remove', status: 'drifted' },
 	{ change: 'image-bytes', status: 'unstamped' },
 	{ change: 'image-time', status: 'unstamped' },
 	{ change: 'obsolete-owner', status: 'orphan' },
@@ -4687,8 +4687,8 @@ export const CAPTURE_DOCUMENT_FAULTS: readonly CaptureDocumentFault[] = Object.f
 
 /** Lists the freshness classifications that a frames run over the read selection clears. */
 export const CAPTURE_STALE_STATUSES = Object.freeze([
-	'stale-own',
-	'stale-shared',
+	'stale',
+	'drifted',
 	'missing',
 	'unstamped',
 ] as const satisfies readonly CaptureStatus[])
@@ -4706,10 +4706,10 @@ export function editCaptureFreshness(
 ): void {
 	const image = `${COMPOSED_DIRECTORY}/pages/mail-screen--${COMPOSED_FIRST}.png`
 	switch (status) {
-		case 'stale-own':
+		case 'stale':
 			fixture.write('src/mail/view.ts', '// own edit\n')
 			return
-		case 'stale-shared':
+		case 'drifted':
 			fixture.write('src/shared/theme.ts', '// shared edit\n')
 			return
 		case 'missing':
@@ -4871,8 +4871,8 @@ export function describeCaptureClosureSkip(
 	if (
 		cell.root === 'standalone' &&
 		(cell.condition === 'stale lookup' ||
-			cell.condition === 'stale-own' ||
-			cell.condition === 'stale-shared')
+			cell.condition === 'stale' ||
+			cell.condition === 'drifted')
 	)
 		return 'a standalone root has no stamping route, so it holds no stamp or lookup to go stale'
 	if (cell.root === 'standalone' && staged) return 'a standalone selection starts no stage child'
@@ -4905,8 +4905,8 @@ export function resolveCaptureClosureState(
 		case 'unattested variant':
 			return root === 'primary' ? 'lagging' : 'standalone lagging'
 		case 'stale lookup':
-		case 'stale-own':
-		case 'stale-shared':
+		case 'stale':
+		case 'drifted':
 		case 'interrupt in a stage':
 		case 'failed child':
 			return root === 'primary' ? 'seeded' : undefined
@@ -5349,8 +5349,8 @@ export const CAPTURE_CLOSURE_STATUSES: Readonly<
 	orphan: undefined,
 	missing: 'frames',
 	unstamped: 'frames',
-	'stale-shared': 'frames',
-	'stale-own': 'frames',
+	drifted: 'frames',
+	stale: 'frames',
 })
 
 /**
@@ -5720,7 +5720,7 @@ export function prepareCaptureProducer(
 		args,
 	})
 	scratch.write(
-		`${COMPOSED_REQUESTS}/journey-selection-${String(process.pid)}.json`,
+		`${COMPOSED_REQUESTS}/selection-${String(process.pid)}.json`,
 		JSON.stringify(request),
 	)
 	return { report, args }
@@ -5749,7 +5749,7 @@ export function launchCaptureProducer(
 export function prepareCaptureDiscovery(scratch: ScratchInterface): string {
 	scratch.write(READER_CONFIG, createComposedWrapper(scratch.path))
 	scratch.write(
-		`${COMPOSED_REQUESTS}/journey-selection-${String(process.pid)}.json`,
+		`${COMPOSED_REQUESTS}/selection-${String(process.pid)}.json`,
 		JSON.stringify({
 			version: 2,
 			phase: 'discover',
@@ -6171,8 +6171,8 @@ export const FRESHNESS_SUBJECTS: readonly MatrixSubject[] = buildMatrixSubjects(
 	orphan: [false, true],
 	missing: [false, true],
 	unstamped: [false, true],
-	staleShared: [false, true],
-	staleOwn: [false, true],
+	drifted: [false, true],
+	stale: [false, true],
 })
 
 /**
@@ -6188,8 +6188,8 @@ export function buildFreshnessCases(
 			...(subject.orphan === true ? (['orphan'] as const) : []),
 			...(subject.missing === true ? (['missing'] as const) : []),
 			...(subject.unstamped === true ? (['unstamped'] as const) : []),
-			...(subject.staleShared === true ? (['stale-shared'] as const) : []),
-			...(subject.staleOwn === true ? (['stale-own'] as const) : []),
+			...(subject.drifted === true ? (['drifted'] as const) : []),
+			...(subject.stale === true ? (['stale'] as const) : []),
 		]
 		const status = resolveStatus(findings)
 		return {

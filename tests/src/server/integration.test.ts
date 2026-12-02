@@ -176,7 +176,7 @@ describe('runner over the real engine', { timeout: FIXTURE_TIMEOUT }, () => {
 		fixture.write('src/mail/view.ts', '// edited after the capture\n')
 		const run = await fixture.run('stale', ['pages:mail'])
 		expect(run.code).toBe(1)
-		expect(new Set(readCaptureIntegrationStatuses(run.stdout))).toEqual(new Set(['stale-own']))
+		expect(new Set(readCaptureIntegrationStatuses(run.stdout))).toEqual(new Set(['stale']))
 	})
 })
 
@@ -262,8 +262,8 @@ describe('CaptureRunner recovery closure', { timeout: CAPTURE_CLOSURE_TIMEOUT },
 				'lagging registry, standalone root: stale vue',
 				'unattested variant, primary root: stale pages:mail --variant light-1280',
 				'unattested variant, primary root: frames pages:mail --variant light-1280 --state mail-screen',
-				'stale-own, primary root: stale pages:mail --state mail-screen',
-				'stale-shared, primary root: stale pages:mail --state mail-screen',
+				'stale, primary root: stale pages:mail --state mail-screen',
+				'drifted, primary root: stale pages:mail --state mail-screen',
 				'absent registry, standalone root: journey vue --case vue fixture home',
 				'unauthenticated registry, primary root: frames pages:mail --no-bail',
 				'unparsable registry, primary root: stale pages:mail --portfolio states',

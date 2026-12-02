@@ -146,7 +146,7 @@ The host's evidence directory separates these documents:
   image bytes. Failed or interrupted stages publish no evidence from that stage.
 
 Freshness readings retain every reason and select a primary class in this precedence order:
-`duplicate`, `orphan`, `missing`, `unstamped`, `stale-shared`, `stale-own`, then `current` when no
+`duplicate`, `orphan`, `missing`, `unstamped`, `drifted`, `stale`, then `current` when no
 finding applies. A passing capture-free journey does not make an older image current.
 
 Serialize capture commands and the host's Vitest work per workspace. Preparation creates the

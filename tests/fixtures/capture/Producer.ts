@@ -23,7 +23,7 @@ const requests = process.env.CAPTURE_REQUESTS ?? ''
 const directory = process.env.CAPTURE_PRODUCER_DIRECTORY ?? ''
 const mode = process.env.CAPTURE_PRODUCER_MODE
 const request: unknown = parseJSON(
-	readFileSync(resolve(requests, `journey-selection-${String(process.ppid)}.json`), 'utf8'),
+	readFileSync(resolve(requests, `selection-${String(process.ppid)}.json`), 'utf8'),
 )
 // The child records the Vitest mode it was started with, so a proof reads what reached the wrapper.
 const modeAt = process.argv.findIndex(

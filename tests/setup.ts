@@ -6,7 +6,7 @@ import type {
 	CaptureIdentity,
 	CaptureLookup,
 	CaptureManifest,
-	CaptureMapping,
+	CaptureTarget,
 	CaptureMeta,
 	CaptureProvided,
 	CaptureReceipt,
@@ -767,7 +767,7 @@ export const CAPTURE_RECORD_RULES: CaptureRules = Object.freeze({
 export const CAPTURE_RECORD_PROJECT = 'journey:light-390'
 
 /** Maps each fixture state to a scoped primary portfolio or an unscoped narrow-variant portfolio. */
-export const CAPTURE_RECORD_MAPPINGS: readonly CaptureMapping[] = Object.freeze([
+export const CAPTURE_RECORD_MAPPINGS: readonly CaptureTarget[] = Object.freeze([
 	{
 		portfolio: 'states',
 		directory: 'tmp/captures/states',

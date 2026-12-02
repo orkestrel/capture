@@ -77,7 +77,7 @@ import {
  * reads the host's wrapper through a `CaptureDiscovery`, the consumer's own Vitest in discovery
  * mode, and reads its projects the way the runner does: it names no portfolio, owner, variant, or
  * path the wrapper does not declare, and it imports neither Vite nor Vitest. It
- * judges each frame by the artifact the frame's own stamp names, never by a variant's latest file.
+ * judges each frame by the artifact the frame's own stamp names, never by a variant's most recent file.
  * Rules that belong to one product, such as a page-title check or a pixel comparison, live in a
  * host module named by the `checks` option. The reader loads that module through the runtime's own
  * module loader by its file URL, reads its `CAPTURE_CHECKS` export, a list of readers from a frame to

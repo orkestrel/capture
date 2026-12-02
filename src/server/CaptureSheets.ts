@@ -43,8 +43,8 @@ import {
  * @remarks
  * Sheets remain preflight artifacts, never assembled-portfolio acceptance. The class reads the
  * selection through `CapturePreflight`, so it judges the same population the preflight does and
- * keeps its refusals. It writes the sheets, an index of every cell, and a notes document into a new
- * directory that is contained in the workspace, has an existing parent, and lies outside every
+ * keeps its refusals. It writes the sheets, an index of every cell, and a notes document into an
+ * output directory that is contained in the workspace, has an existing parent, and lies outside every
  * selected capture directory. A frame whose image cannot be read shows as a red mark with no source
  * size, and its index cell carries the freshness the engine classified, `missing` for an absent file.
  *
@@ -60,7 +60,7 @@ export class CaptureSheets implements CaptureSheetsInterface {
 	readonly #stderr: CaptureWriteHandler
 
 	/**
-	 * Binds a read selection and a new output directory.
+	 * Binds a read selection and an output directory.
 	 *
 	 * @param options - The explicit host, selection, and sheet destination
 	 */
@@ -187,7 +187,7 @@ export class CaptureSheets implements CaptureSheetsInterface {
 		}
 	}
 
-	// Refuses an output directory that exists, escapes the workspace, or overlaps a selected capture directory.
+	// Refuses an output directory that exists, resolves outside the workspace, or overlaps a selected capture directory.
 	#output(result?: CapturePreflightResult): string {
 		const { root } = this.#options.reader
 		const output = resolve(this.#options.output)

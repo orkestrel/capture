@@ -399,7 +399,7 @@ export interface CaptureReadResult {
  * @remarks
  * `required` supplies canonical selected paths to preflight and contact-sheet consumers.
  * `entries` includes physical extras and uses duplicate, orphan, missing, unstamped,
- * stale-shared, stale-own, current precedence. Changed test inputs produce warnings and
+ * drifted, stale, current precedence. Changed test inputs produce warnings and
  * invalidate dependent lookups without changing a frame's pixel classification. `duration` is the
  * measured `performance.now` wall in milliseconds for this selection. The executable derives exit
  * 1 from any noncurrent entry, exit 0 otherwise, and exit 64 from invalid usage or schema.
@@ -1159,7 +1159,7 @@ export interface CaptureOutcome {
  * `directory` is the repository-relative primary portfolio root, `config` the repository-relative
  * wrapper path, and `final` the full name of the case that closes a variant's run. `filter` is
  * the tag expression. `case` and `state` appear only when the command line named them, and `case`
- * holds the resolved declaring case once a state selects one. `command` is the request command
+ * holds the resolved declaring case after a state selects one. `command` is the request command
  * every stage records. `mode` selects the wrapper's Vitest mode when present. A `false` `bail`
  * runs every selected case after a failure.
  *
@@ -1331,7 +1331,7 @@ export interface CaptureInvocationInterface {
 	/**
 	 * Releases confirmed ownership and removes interrupt handlers even when shutdown fails.
 	 *
-	 * @returns Nothing once the children are gone and the handler is removed
+	 * @returns Nothing after the children are gone and the handler is removed
 	 *
 	 * @example
 	 * ```ts

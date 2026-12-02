@@ -390,18 +390,18 @@ describe('H1 shared infrastructure', () => {
 	it('reads request holders from the explicit request directory without changing them', () => {
 		const scratch = createScratch({ prefix: 'capture-held-' })
 		try {
-			scratch.write('requests/journey-selection-42.json', 'held')
-			scratch.write('requests/journey-selection-42.json.tmp', 'pending')
+			scratch.write('requests/selection-42.json', 'held')
+			scratch.write('requests/selection-42.json.tmp', 'pending')
 			scratch.write('requests/unrelated.txt', 'other')
 			scratch.write(`requests/${CAPTURE_OWNER_FILE}`, 'owner')
 			scratch.write(`requests/${CAPTURE_OWNER_FILE}.42.claim.tmp`, 'temporary')
 			expect(readCaptureHeld(scratch.path, 'requests').toSorted()).toEqual([
 				CAPTURE_OWNER_FILE,
 				`${CAPTURE_OWNER_FILE}.42.claim.tmp`,
-				'journey-selection-42.json',
-				'journey-selection-42.json.tmp',
+				'selection-42.json',
+				'selection-42.json.tmp',
 			])
-			expect(scratch.read('requests/journey-selection-42.json')).toBe('held')
+			expect(scratch.read('requests/selection-42.json')).toBe('held')
 		} finally {
 			scratch.destroy()
 		}
@@ -758,7 +758,7 @@ describe('wire fixtures', () => {
 	it('builds a request every wrapper check accepts, carrying the process id and arguments given', () => {
 		const scratch = createScratch({ prefix: 'wire-' })
 		try {
-			scratch.write('journey-selection-77.json', JSON.stringify(createWireRequest(77, ARGV)))
+			scratch.write('selection-77.json', JSON.stringify(createWireRequest(77, ARGV)))
 			expect(readCaptureRequest(createWireOptions(scratch.path, 77, ARGV))).toMatchObject({
 				pid: 77,
 				args: ARGV,
@@ -924,7 +924,7 @@ describe('the recovery closure fixtures', { timeout: FIXTURE_TIMEOUT }, () => {
 				.filter(([, command]) => command === 'frames')
 				.map(([status]) => status)
 				.toSorted(),
-		).toEqual(['missing', 'stale-own', 'stale-shared', 'unstamped'])
+		).toEqual(['drifted', 'missing', 'stale', 'unstamped'])
 	})
 
 	it('pairs each flag with its value, so two renderings in any order compare equal', () => {
@@ -1526,7 +1526,7 @@ describe('the producer child of a composed workspace', { timeout: FIXTURE_TIMEOU
 		try {
 			const child = launchCaptureProducer(scratch)
 			expect(child.status).not.toBe(0)
-			expect(child.stderr).toContain('journey-selection')
+			expect(child.stderr).toContain('selection')
 		} finally {
 			scratch.destroy()
 		}
@@ -2011,13 +2011,13 @@ describe('PopulationFixture', { timeout: FIXTURE_TIMEOUT }, () => {
 
 	it.for([
 		{
-			title: 'stale-shared on every destination of the veneer kind',
+			title: 'drifted on every destination of the veneer kind',
 			population: {
 				...CAPTURE_SCALES.rehearsal,
 				...CAPTURE_ARMS.veneer,
 				shared: CAPTURE_POPULATION_SHARED,
 			},
-			status: 'stale-shared',
+			status: 'drifted',
 		},
 		{
 			title: 'current on every destination of the base arm',
@@ -2325,7 +2325,7 @@ describe('fault and argument fixture builders', () => {
 		expect(resolveCaptureClosureState('absent registry', 'primary')).toBe('empty')
 		expect(
 			resolveCaptureClosurePreludes({
-				condition: 'stale-own',
+				condition: 'stale',
 				root: 'primary',
 				flag: 'none',
 				command: 'stale',
@@ -2351,7 +2351,7 @@ describe('workspace, process, and closure fixtures', { timeout: FIXTURE_TIMEOUT 
 					selector: 'pages:mail',
 					variants: ['light-390'],
 				}),
-			).toEqual(['stale-own', 'stale-own', 'stale-own'])
+			).toEqual(['stale', 'stale', 'stale'])
 
 			const transport = writeCaptureTransport(fixture, createRequestFixture)
 			expect(transport.code).toBe(0)
@@ -2491,7 +2491,7 @@ describe('workspace, process, and closure fixtures', { timeout: FIXTURE_TIMEOUT 
 				'journey',
 			)
 			expect(readCaptureChildReceipt(composed)).toBeDefined()
-			editCaptureFreshness(composed, 'stale-own')
+			editCaptureFreshness(composed, 'stale')
 			removeCaptureFixtureFile(composed, 'receipt.json')
 
 			const discovered = await discoverCaptureFixture(composed)

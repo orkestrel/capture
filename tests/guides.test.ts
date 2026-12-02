@@ -140,7 +140,7 @@ await new GuideCommand({
 		it('returns the values the flagship fence claims', () => {
 			expect(core.matchesCaptureSelector('pages:mail', 'pages')).toBe(true)
 			expect(core.matchesCaptureSelector('pages:mailbox', 'pages:mail')).toBe(false)
-			expect(core.resolveCaptureStatus(['stale-own', 'missing'])).toBe('missing')
+			expect(core.resolveCaptureStatus(['stale', 'missing'])).toBe('missing')
 			expect(core.readCaptureDirty('R  src/new.ts\0src/old.ts\0')).toEqual([
 				'src/new.ts',
 				'src/old.ts',
@@ -163,7 +163,7 @@ await new GuideCommand({
 			for (const call of [
 				"matchesCaptureSelector('pages:mail', 'pages') // true",
 				"matchesCaptureSelector('pages:mailbox', 'pages:mail') // false",
-				"resolveCaptureStatus(['stale-own', 'missing']) // 'missing'",
+				"resolveCaptureStatus(['stale', 'missing']) // 'missing'",
 				"readCaptureDirty('R  src/new.ts\\0src/old.ts\\0') // ['src/new.ts', 'src/old.ts']",
 				"isCapturePath('../escape.png') // false",
 			]) {

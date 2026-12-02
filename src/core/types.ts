@@ -345,7 +345,7 @@ export interface CaptureManifest {
  *
  * @example
  * ```ts
- * const status: CaptureStatus = 'stale-own'
+ * const status: CaptureStatus = 'stale'
  * ```
  */
 export type CaptureStatus = 'current' | (typeof CAPTURE_STATUS_PRECEDENCE)[number]
@@ -558,7 +558,7 @@ export interface CapturePortfolioRoot {
  *
  * @example
  * ```ts
- * const mapping: CaptureMapping = {
+ * const target: CaptureTarget = {
  * 	portfolio: 'states',
  * 	directory: 'tmp/captures/states',
  * 	scoped: true,
@@ -567,7 +567,7 @@ export interface CapturePortfolioRoot {
  * }
  * ```
  */
-export interface CaptureMapping extends CapturePortfolioRoot {
+export interface CaptureTarget extends CapturePortfolioRoot {
 	readonly variant: string
 	readonly states: readonly string[]
 }
@@ -776,12 +776,12 @@ export interface CaptureRules {
  *
  * @example
  * ```ts
- * const options: CaptureDestinationOptions = { project: 'journey:light-390', portfolios: [mapping] }
+ * const options: CaptureDestinationOptions = { project: 'journey:light-390', portfolios: [target] }
  * ```
  */
 export interface CaptureDestinationOptions {
 	readonly project: string
-	readonly portfolios: readonly CaptureMapping[]
+	readonly portfolios: readonly CaptureTarget[]
 }
 
 /**

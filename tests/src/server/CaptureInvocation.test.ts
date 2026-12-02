@@ -1699,7 +1699,7 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			const { invocation, scratch } = fixture
 			const other = fixture.next()
 			expect(invocation.request).toBe(
-				resolve(scratch.path, RUNNER_REQUESTS, `journey-selection-${String(process.pid)}.json`),
+				resolve(scratch.path, RUNNER_REQUESTS, `selection-${String(process.pid)}.json`),
 			)
 			expect(invocation.directory).toBe(
 				resolve(scratch.path, RUNNER_REQUESTS, 'runs', invocation.id),
@@ -1740,18 +1740,15 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			const { invocation, scratch } = fixture
 			const dead = await readExitedPid()
 			const kept = [
-				`journey-selection-${String(live.pid)}.json`,
-				`journey-selection-${String(live.pid)}.json.tmp`,
-				`journey-selection-${String(process.pid)}.json`,
-				'journey-selection.json',
-				'journey-selection-0.json',
-				'journey-selection-abc.json',
+				`selection-${String(live.pid)}.json`,
+				`selection-${String(live.pid)}.json.tmp`,
+				`selection-${String(process.pid)}.json`,
+				'selection.json',
+				'selection-0.json',
+				'selection-abc.json',
 				'unrelated.txt',
 			]
-			const pruned = [
-				`journey-selection-${String(dead)}.json`,
-				`journey-selection-${String(dead)}.json.tmp`,
-			]
+			const pruned = [`selection-${String(dead)}.json`, `selection-${String(dead)}.json.tmp`]
 			for (const name of [...kept, ...pruned])
 				scratch.write(`${RUNNER_REQUESTS}/${name}`, `bytes of ${name}`)
 			invocation.prepare()
@@ -1902,11 +1899,11 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			expect(invocation.holders()).toEqual([])
 			const dead = await readExitedPid()
 			for (const name of [
-				`journey-selection-${String(live.pid)}.json`,
-				`journey-selection-${String(live.pid)}.json.tmp`,
-				`journey-selection-${String(process.pid)}.json`,
-				`journey-selection-${String(dead)}.json`,
-				'journey-selection-abc.json',
+				`selection-${String(live.pid)}.json`,
+				`selection-${String(live.pid)}.json.tmp`,
+				`selection-${String(process.pid)}.json`,
+				`selection-${String(dead)}.json`,
+				'selection-abc.json',
 				'unrelated.txt',
 			])
 				scratch.write(`${RUNNER_REQUESTS}/${name}`, `bytes of ${name}`)
@@ -1916,7 +1913,7 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			)
 			expect(holders.map((holder) => holder.inspected)).toEqual([true, true])
 			// Listing changes nothing: the dead process's file is pruned by `prepare`, not by this read.
-			expect(scratch.has(`${RUNNER_REQUESTS}/journey-selection-${String(dead)}.json`)).toBe(true)
+			expect(scratch.has(`${RUNNER_REQUESTS}/selection-${String(dead)}.json`)).toBe(true)
 		} finally {
 			await stopFixtureChild(live)
 			fixture.destroy()
@@ -1927,7 +1924,7 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 		const fixture = new InvocationFixture({ core, server })
 		try {
 			const { invocation, scratch } = fixture
-			const request = `${RUNNER_REQUESTS}/journey-selection-4294967296.json`
+			const request = `${RUNNER_REQUESTS}/selection-4294967296.json`
 			scratch.write(request, 'bytes of an out-of-range request')
 			expect(invocation.holders()).toEqual([])
 			invocation.prepare()

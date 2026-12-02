@@ -440,7 +440,7 @@ describe('CaptureRegistrar', { timeout: FIXTURE_TIMEOUT }, () => {
 		const fixture = new ComposedFixture({ core, server })
 		const sleeper = await startSleeper()
 		try {
-			const held = `${COMPOSED_REQUESTS}/journey-selection-${String(sleeper.pid)}.json`
+			const held = `${COMPOSED_REQUESTS}/selection-${String(sleeper.pid)}.json`
 			fixture.write(held, 'held')
 			const refused = await fixture.refresh()
 			expect(refused.code).toBe(1)
@@ -449,7 +449,7 @@ describe('CaptureRegistrar', { timeout: FIXTURE_TIMEOUT }, () => {
 			)
 			expect(existsSync(resolve(fixture.root, REGISTRY))).toBe(false)
 			expect(fixture.read(held).toString('utf8')).toBe('held')
-			const dead = `${COMPOSED_REQUESTS}/journey-selection-${String(await readExitedPid())}.json`
+			const dead = `${COMPOSED_REQUESTS}/selection-${String(await readExitedPid())}.json`
 			fixture.write(dead, 'dead')
 			await stopFixtureChild(sleeper)
 			const accepted = await fixture.refresh()
@@ -465,7 +465,7 @@ describe('CaptureRegistrar', { timeout: FIXTURE_TIMEOUT }, () => {
 	it('refreshes beside a request file naming a pid above the process id range, and keeps that file', async () => {
 		const fixture = new ComposedFixture({ core, server })
 		try {
-			const malformed = `${COMPOSED_REQUESTS}/journey-selection-4294967296.json`
+			const malformed = `${COMPOSED_REQUESTS}/selection-4294967296.json`
 			fixture.write(malformed, 'malformed')
 			const run = await fixture.refresh()
 			expect(run.code === 0 ? 0 : run.stderr).toBe(0)

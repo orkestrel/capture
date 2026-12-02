@@ -351,7 +351,7 @@ describe(
 						variants: ['light-390'],
 					})
 					expect(control.entries.map((entry) => entry.status)).toEqual([
-						change.startsWith('shared-') ? 'stale-shared' : 'current',
+						change.startsWith('shared-') ? 'drifted' : 'current',
 					])
 				} finally {
 					fixture.destroy()
@@ -385,14 +385,14 @@ describe(
 				)
 				// Untouched siblings keep their own class, so a repeat marks only its own identity.
 				expect(result.entries.find((entry) => entry.state === 'mail-reader')?.status).toBe(
-					'stale-shared',
+					'drifted',
 				)
 				expect(
 					await readCaptureFixtureStatuses(fixture, {
 						selector: 'examples:board',
 						variants: ['light-390'],
 					}),
-				).toEqual(['stale-shared'])
+				).toEqual(['drifted'])
 			} finally {
 				fixture.destroy()
 			}
@@ -1811,7 +1811,7 @@ describe('CaptureIntegrity registry reading', { timeout: FIXTURE_TIMEOUT }, () =
 			const fixture = await IntegrityFixture.current({ core, server })
 			try {
 				fixture.write(file, '// changed product bytes\n')
-				const status = file.includes('/shared/') ? 'stale-shared' : 'stale-own'
+				const status = file.includes('/shared/') ? 'drifted' : 'stale'
 				expect(
 					(await fixture.engine.check(MAIL_LIGHT)).entries.every(
 						(entry) => entry.status === status,

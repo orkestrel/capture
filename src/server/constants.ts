@@ -36,7 +36,7 @@ export const CAPTURE_RECOVERIES: Readonly<
  *
  * @example
  * ```ts
- * CAPTURE_STATUS_RECOVERIES['stale-own'] // 'capture'
+ * CAPTURE_STATUS_RECOVERIES['stale'] // 'capture'
  * ```
  */
 export const CAPTURE_STATUS_RECOVERIES: Readonly<Record<CaptureStatus, 'capture' | undefined>> =
@@ -46,8 +46,8 @@ export const CAPTURE_STATUS_RECOVERIES: Readonly<Record<CaptureStatus, 'capture'
 		orphan: undefined,
 		missing: 'capture',
 		unstamped: 'capture',
-		'stale-shared': 'capture',
-		'stale-own': 'capture',
+		drifted: 'capture',
+		stale: 'capture',
 	})
 
 /**
@@ -100,7 +100,7 @@ export const CAPTURE_OWNER_FILE = '.capture-owner'
 export const CAPTURE_PID_LIMIT = 2_147_483_647
 
 /**
- * Caps each refusal population so hostile records cannot flood a terminal or agent context.
+ * Caps each refusal population so untrusted records cannot flood a terminal or agent context.
  * @example
  * ```ts
  * CAPTURE_REFUSAL_LIMIT // 16

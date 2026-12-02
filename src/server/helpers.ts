@@ -325,7 +325,7 @@ export function resolveCapturePhysical(path: string): string {
  * Validates a physical destination against a physical root before any read or write.
  *
  * @returns The physical destination, including its missing suffix
- * @throws Thrown when the destination or an existing ancestor escapes the root.
+ * @throws Thrown when the destination or an existing ancestor resolves outside the root.
  * @example
  * ```ts
  * requireCaptureContained('/workspace', '/workspace/tmp/new') // '/workspace/tmp/new'
@@ -1998,10 +1998,10 @@ export function splitCaptureSheets<T extends Pick<CapturePicture, 'width' | 'hei
  *
  * @example
  * ```ts
- * readCaptureRequestOwner('journey-selection-4242.json') // 4242
- * readCaptureRequestOwner('journey-selection-4242.json.tmp') // 4242
- * readCaptureRequestOwner('journey-selection.json') // undefined
- * readCaptureRequestOwner('journey-selection-4294967296.json') // undefined
+ * readCaptureRequestOwner('selection-4242.json') // 4242
+ * readCaptureRequestOwner('selection-4242.json.tmp') // 4242
+ * readCaptureRequestOwner('selection.json') // undefined
+ * readCaptureRequestOwner('selection-4294967296.json') // undefined
  * ```
  */
 export function readCaptureRequestOwner(name: string): number | undefined {
@@ -2896,8 +2896,8 @@ export function describeCaptureSelectorFault(
  *
  * @example
  * ```ts
- * buildCaptureRequestRefusal('/repo/tmp/units/journey-selection-4242.json').message
- * // 'Invalid journey selection request: /repo/tmp/units/journey-selection-4242.json'
+ * buildCaptureRequestRefusal('/repo/tmp/units/selection-4242.json').message
+ * // 'Invalid journey selection request: /repo/tmp/units/selection-4242.json'
  * ```
  */
 export function buildCaptureRequestRefusal(file: string, cause?: unknown): CaptureError {
@@ -3349,7 +3349,7 @@ export function resolveCaptureRequests(directory?: string): string {
 }
 
 /**
- * Builds the empty Node configuration a wrapper returns once it has answered a discovery request.
+ * Builds the empty Node configuration a wrapper returns after it has answered a discovery request.
  *
  * @remarks
  * It carries no project, no setup file, and no include pattern, so Vitest collects no test, starts
@@ -3463,7 +3463,7 @@ export function readCaptureDescription(
  * process may answer again if Vitest loads its configuration twice.
  *
  * @param options - The parent id, the process arguments, the request directory, the wrapper path, and the wrapper's `test.projects`
- * @returns True once the description is written; false when the request is no discovery request
+ * @returns True after the description is written; false when the request is no discovery request
  * @throws Thrown as a `HOST` capture error for a discovery request that fails any check or a
  * replayed answer. It does not judge the projects: the runner reads and refuses a malformed one.
  *
@@ -4014,7 +4014,7 @@ export function readCaptureInputs(
 }
 
 /**
- * Writes one JSON document atomically, so a reader sees the old bytes or the new and never a part.
+ * Writes one JSON document atomically, so a reader sees either the prior bytes or the replacement and never a part.
  *
  * @remarks
  * The document is written to a unique temporary sibling, flushed, and renamed over the target. The

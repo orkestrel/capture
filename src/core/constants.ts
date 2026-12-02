@@ -57,8 +57,8 @@ export const CAPTURE_STATUS_PRECEDENCE = Object.freeze([
 	'orphan',
 	'missing',
 	'unstamped',
-	'stale-shared',
-	'stale-own',
+	'drifted',
+	'stale',
 ] as const)
 
 /**
@@ -66,10 +66,10 @@ export const CAPTURE_STATUS_PRECEDENCE = Object.freeze([
  *
  * @example
  * ```ts
- * `${CAPTURE_REQUEST_PREFIX}-${process.pid}.json` // 'journey-selection-4242.json'
+ * `${CAPTURE_REQUEST_PREFIX}-${process.pid}.json` // 'selection-4242.json'
  * ```
  */
-export const CAPTURE_REQUEST_PREFIX = 'journey-selection'
+export const CAPTURE_REQUEST_PREFIX = 'selection'
 
 /**
  * Holds the protocol version every request, record, receipt, registry, and manifest declares.

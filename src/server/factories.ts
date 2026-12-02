@@ -26,8 +26,8 @@ import { CaptureSheets } from './CaptureSheets.js'
  * Creates the integrity engine bound to an explicit workspace and host portfolio mapping.
  *
  * @param options - The workspace, evidence paths, authorized physical roots, and optional file hash
- * @returns A new engine that stamps stages, reads declarations, checks freshness, and resolves states
- * @throws Thrown when the root is not absolute, a path escapes the root, or a portfolio is invalid.
+ * @returns An engine that stamps stages, reads declarations, checks freshness, and resolves states
+ * @throws Thrown when the root is not absolute, a path resolves outside the root, or a portfolio is invalid.
  *
  * @example
  * ```ts
@@ -52,7 +52,7 @@ export function createCaptureIntegrity(
  * Creates the runner that drives owner-selected journeys for one command line.
  *
  * @param options - The command, the workspace, the wrapper default, the request directory, the command line, and optional output and engine seams
- * @returns A new runner whose `execute` runs the command and returns its exit status
+ * @returns A runner whose `execute` runs the command and returns its exit status
  *
  * @example
  * ```ts
@@ -74,7 +74,7 @@ export function createCaptureRunner(options: CaptureRunnerOptions): CaptureRunne
  * Creates the preflight that judges the selected frames' freshness, mixed observations, and coverage.
  *
  * @param options - The workspace, the wrapper, the selection, the journey artifact directory, and optional checks module and output seams
- * @returns A new preflight whose `execute` prints its report and returns the exit status
+ * @returns A preflight whose `execute` prints its report and returns the exit status
  *
  * @example
  * ```ts
@@ -94,8 +94,8 @@ export function createCapturePreflight(options: CaptureReaderOptions): CapturePr
 /**
  * Creates the contact-sheet writer for the selected frames.
  *
- * @param options - The reader options that select the frames and the new directory that receives the sheets
- * @returns A new writer whose `execute` writes the sheets and returns the exit status
+ * @param options - The reader options that select the frames and the output directory that receives the sheets
+ * @returns A writer whose `execute` writes the sheets and returns the exit status
  *
  * @example
  * ```ts
@@ -111,7 +111,7 @@ export function createCaptureSheets(options: CaptureSheetOptions): CaptureSheets
  * Creates the discovery that reads a consumer's wrapper through the consumer's own Vitest.
  *
  * @param options - The workspace, the absolute wrapper path, the invocation that owns the child, and the optional mode and deadline
- * @returns A new discovery whose `describe` publishes the request and returns the wrapper's host description
+ * @returns A discovery whose `describe` publishes the request and returns the wrapper's host description
  *
  * @example
  * ```ts
@@ -129,7 +129,7 @@ export function createCaptureDiscovery(
  * Creates the registry refresh that runs each producing variant's complete journey and publishes the registry.
  *
  * @param options - The workspace, the wrapper default, the request directory, the command line, and optional output seams
- * @returns A new refresh whose `execute` publishes `registry.json` and returns the exit status
+ * @returns A refresh whose `execute` publishes `registry.json` and returns the exit status
  *
  * @example
  * ```ts
@@ -152,7 +152,7 @@ export function createCaptureRegistrar(
  * Creates the executable's command dispatcher over a workspace and injected writers.
  *
  * @param options - The workspace and the report and diagnostic writers; default: the working directory and the process streams
- * @returns A new dispatcher whose `execute` runs one command line and returns its exit code
+ * @returns A dispatcher whose `execute` runs one command line and returns its exit code
  *
  * @example
  * ```ts

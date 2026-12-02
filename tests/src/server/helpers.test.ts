@@ -2534,19 +2534,19 @@ describe('pixel loops', () => {
 
 describe('readCaptureRequestOwner', () => {
 	it.each([
-		{ name: 'journey-selection-4242.json', expected: 4242 },
-		{ name: 'journey-selection-4242.json.tmp', expected: 4242 },
-		{ name: 'journey-selection-1.json', expected: 1 },
-		{ name: 'journey-selection-0.json', expected: undefined },
-		{ name: 'journey-selection-00.json', expected: undefined },
-		{ name: 'journey-selection.json', expected: undefined },
-		{ name: 'journey-selection-abc.json', expected: undefined },
-		{ name: 'journey-selection-4242.json.bak', expected: undefined },
-		{ name: 'prefix-journey-selection-4242.json', expected: undefined },
-		{ name: 'journey-selection-99999999999999999999.json', expected: undefined },
-		{ name: 'journey-selection-2147483647.json', expected: 2_147_483_647 },
-		{ name: 'journey-selection-2147483648.json', expected: undefined },
-		{ name: 'journey-selection-4294967296.json.tmp', expected: undefined },
+		{ name: 'selection-4242.json', expected: 4242 },
+		{ name: 'selection-4242.json.tmp', expected: 4242 },
+		{ name: 'selection-1.json', expected: 1 },
+		{ name: 'selection-0.json', expected: undefined },
+		{ name: 'selection-00.json', expected: undefined },
+		{ name: 'selection.json', expected: undefined },
+		{ name: 'selection-abc.json', expected: undefined },
+		{ name: 'selection-4242.json.bak', expected: undefined },
+		{ name: 'prefix-selection-4242.json', expected: undefined },
+		{ name: 'selection-99999999999999999999.json', expected: undefined },
+		{ name: 'selection-2147483647.json', expected: 2_147_483_647 },
+		{ name: 'selection-2147483648.json', expected: undefined },
+		{ name: 'selection-4294967296.json.tmp', expected: undefined },
 		{ name: '', expected: undefined },
 	])('reads $name as $expected', ({ name, expected }) => {
 		expect(readCaptureRequestOwner(name)).toBe(expected)
@@ -3580,12 +3580,11 @@ describe('requireCaptureProjects', () => {
 
 describe('buildCaptureRequestRefusal', () => {
 	it('names the file, carries it as context, and keeps the cause only when there is one', () => {
-		const bare = buildCaptureRequestRefusal('/workspace/var/requests/journey-selection-1.json')
+		const bare = buildCaptureRequestRefusal('/workspace/var/requests/selection-1.json')
 		expect(bare).toMatchObject({
-			message:
-				'Invalid journey selection request: /workspace/var/requests/journey-selection-1.json',
+			message: 'Invalid journey selection request: /workspace/var/requests/selection-1.json',
 			code: 'HOST',
-			context: { file: '/workspace/var/requests/journey-selection-1.json' },
+			context: { file: '/workspace/var/requests/selection-1.json' },
 		})
 		expect('cause' in bare).toBe(false)
 		const cause = new Error('root cause')
@@ -3609,10 +3608,10 @@ describe('readCaptureRequest', () => {
 	it('ignores a truncated legacy file and a whole or truncated file under another process id', () => {
 		const scratch = createScratch({ prefix: 'request-' })
 		try {
-			scratch.write('journey-selection.json', '{"pid":')
-			scratch.write(`journey-selection-${String(PPID + 1)}.json`, '{"pid":')
+			scratch.write('selection.json', '{"pid":')
+			scratch.write(`selection-${String(PPID + 1)}.json`, '{"pid":')
 			scratch.write(
-				`journey-selection-${String(PPID + 2)}.json`,
+				`selection-${String(PPID + 2)}.json`,
 				JSON.stringify(createWireRequest(PPID + 2, ARGV)),
 			)
 			expect(readCaptureRequest(createWireOptions(scratch.path, PPID, ARGV))).toBeUndefined()
@@ -3625,7 +3624,7 @@ describe('readCaptureRequest', () => {
 		const scratch = createScratch({ prefix: 'request-' })
 		try {
 			const record = createWireRequest(PPID, ARGV, { case: 'a case', state: 'inbox' })
-			scratch.write(`journey-selection-${String(PPID)}.json`, JSON.stringify(record))
+			scratch.write(`selection-${String(PPID)}.json`, JSON.stringify(record))
 			expect(readCaptureRequest(createWireOptions(scratch.path, PPID, ARGV))).toEqual({
 				version: CAPTURE_VERSION,
 				id: 'wire-1',
@@ -3657,10 +3656,7 @@ describe('readCaptureRequest', () => {
 				final: RUNNER_FINAL,
 			}
 			const args = buildCaptureArguments(options)
-			scratch.write(
-				`journey-selection-${String(PPID)}.json`,
-				JSON.stringify(createWireRequest(PPID, args)),
-			)
+			scratch.write(`selection-${String(PPID)}.json`, JSON.stringify(createWireRequest(PPID, args)))
 			expect(readCaptureRequest(createWireOptions(scratch.path, PPID, args))?.args).toEqual(args)
 			const moved = buildCaptureArguments({
 				...options,
@@ -3680,10 +3676,7 @@ describe('readCaptureRequest', () => {
 	it('leaves out an absent case and state', () => {
 		const scratch = createScratch({ prefix: 'request-' })
 		try {
-			scratch.write(
-				`journey-selection-${String(PPID)}.json`,
-				JSON.stringify(createWireRequest(PPID, ARGV)),
-			)
+			scratch.write(`selection-${String(PPID)}.json`, JSON.stringify(createWireRequest(PPID, ARGV)))
 			const request = readCaptureRequest(createWireOptions(scratch.path, PPID, ARGV))
 			expect(request).toBeDefined()
 			expect(request !== undefined && 'case' in request).toBe(false)
@@ -3698,7 +3691,7 @@ describe('readCaptureRequest', () => {
 		const scratch = createScratch({ prefix: 'request-mode-' })
 		try {
 			scratch.write(
-				`journey-selection-${String(PPID)}.json`,
+				`selection-${String(PPID)}.json`,
 				JSON.stringify(createWireRequest(PPID, ARGV, { mode: 'vue' })),
 			)
 			expect(readCaptureRequest(createWireOptions(scratch.path, PPID, ARGV))?.mode).toBe('vue')
@@ -3715,7 +3708,7 @@ describe('readCaptureRequest', () => {
 		const scratch = createScratch({ prefix: 'request-' })
 		try {
 			scratch.write(
-				`journey-selection-${String(PPID)}.json`,
+				`selection-${String(PPID)}.json`,
 				JSON.stringify(createWireRequest(PPID, ARGV, { selector })),
 			)
 			expect(readCaptureRequest(createWireOptions(scratch.path, PPID, ARGV))?.selector).toBe(
@@ -3730,7 +3723,7 @@ describe('readCaptureRequest', () => {
 		const scratch = createScratch({ prefix: 'request-' })
 		try {
 			scratch.write(
-				`journey-selection-${String(PPID)}.json`,
+				`selection-${String(PPID)}.json`,
 				JSON.stringify(
 					createWireRequest(PPID, ARGV, { command: 'journey', variants: ['phone', 'wide'] }),
 				),
@@ -3748,7 +3741,7 @@ describe('readCaptureRequest', () => {
 		const scratch = createScratch({ prefix: 'request-' })
 		try {
 			scratch.write(
-				`journey-selection-${String(PPID)}.json`,
+				`selection-${String(PPID)}.json`,
 				JSON.stringify(createWireRequest(PPID, ARGV, patch)),
 			)
 			const failure = captureError(() =>
@@ -3765,7 +3758,7 @@ describe('readCaptureRequest', () => {
 	it.each(WIRE_BYTES)('refuses the parent request bytes %s and names the file', (text) => {
 		const scratch = createScratch({ prefix: 'request-' })
 		try {
-			const file = scratch.write(`journey-selection-${String(PPID)}.json`, text)
+			const file = scratch.write(`selection-${String(PPID)}.json`, text)
 			expect(
 				captureError(() => readCaptureRequest(createWireOptions(scratch.path, PPID, ARGV))),
 			).toMatchObject({
@@ -3780,7 +3773,7 @@ describe('readCaptureRequest', () => {
 	it('refuses a wrong process id inside the parent file, names the file, and carries the reason', () => {
 		const scratch = createScratch({ prefix: 'request-' })
 		try {
-			const name = `journey-selection-${String(PPID)}.json`
+			const name = `selection-${String(PPID)}.json`
 			const file = scratch.write(name, JSON.stringify(createWireRequest(PPID + 1000000, ARGV)))
 			const failure = captureError(() =>
 				readCaptureRequest(createWireOptions(scratch.path, PPID, ARGV)),
@@ -3803,7 +3796,7 @@ describe('readCaptureRequest', () => {
 	it('refuses a parent file the host cannot read as a file and carries the host error', () => {
 		const scratch = createScratch({ prefix: 'request-' })
 		try {
-			scratch.ensure(`journey-selection-${String(PPID)}.json`)
+			scratch.ensure(`selection-${String(PPID)}.json`)
 			const failure = captureError(() =>
 				readCaptureRequest(createWireOptions(scratch.path, PPID, ARGV)),
 			)
@@ -3824,7 +3817,7 @@ describe('readCaptureRequest', () => {
 		const scratch = createScratch({ prefix: 'request-' })
 		try {
 			const file = scratch.write(
-				`journey-selection-${String(PPID)}.json`,
+				`selection-${String(PPID)}.json`,
 				JSON.stringify(createWireRequest(PPID, ARGV)),
 			)
 			expect(
@@ -3844,7 +3837,7 @@ describe('readCaptureRequest', () => {
 		const scratch = createScratch({ prefix: 'request-' })
 		try {
 			scratch.write(
-				`journey-selection-${String(PPID)}.json`,
+				`selection-${String(PPID)}.json`,
 				JSON.stringify(createWireRequest(PPID, ARGV, { args: [1, 2, 3] })),
 			)
 			expect(
@@ -3860,10 +3853,7 @@ describe('readCaptureRequest', () => {
 	it('reads the directory the runner handed this child when the wrapper names none', async () => {
 		const scratch = createScratch({ prefix: 'request-' })
 		try {
-			scratch.write(
-				`journey-selection-${String(PPID)}.json`,
-				JSON.stringify(createWireRequest(PPID, ARGV)),
-			)
+			scratch.write(`selection-${String(PPID)}.json`, JSON.stringify(createWireRequest(PPID, ARGV)))
 			const options = createWireOptions(scratch.path, PPID, ARGV)
 			await withEnvironment({ CAPTURE_REQUESTS: scratch.path }, async () => {
 				expect(
@@ -3885,7 +3875,7 @@ describe('readCaptureRequest', () => {
 		const scratch = createScratch({ prefix: 'request-' })
 		try {
 			scratch.write(
-				`journey-selection-${String(PPID)}.json`,
+				`selection-${String(PPID)}.json`,
 				JSON.stringify(createWireRequest(PPID, ARGV, { phase: 'discover' })),
 			)
 			expect(
@@ -4595,7 +4585,7 @@ describe('answerCaptureDiscovery', () => {
 		const scratch = createScratch({ prefix: 'answer-' })
 		try {
 			scratch.write(
-				`requests/journey-selection-${String(PPID)}.json`,
+				`requests/selection-${String(PPID)}.json`,
 				JSON.stringify(createCaptureDiscoveryRequest(PPID, ARGV, CONFIG)),
 			)
 			const directory = resolve(scratch.path, 'requests')
@@ -4628,7 +4618,7 @@ describe('answerCaptureDiscovery', () => {
 		const scratch = createScratch({ prefix: 'answer-' })
 		try {
 			scratch.write(
-				`requests/journey-selection-${String(PPID)}.json`,
+				`requests/selection-${String(PPID)}.json`,
 				JSON.stringify(createCaptureDiscoveryRequest(PPID, ARGV, CONFIG)),
 			)
 			const directory = resolve(scratch.path, 'requests')
@@ -4661,7 +4651,7 @@ describe('answerCaptureDiscovery', () => {
 		try {
 			const argv = [...ARGV, '--mode', 'vue']
 			scratch.write(
-				`requests/journey-selection-${String(PPID)}.json`,
+				`requests/selection-${String(PPID)}.json`,
 				JSON.stringify(
 					createCaptureDiscoveryRequest(PPID, argv, CONFIG, {
 						mode: 'vue',
@@ -4692,7 +4682,7 @@ describe('answerCaptureDiscovery', () => {
 		const scratch = createScratch({ prefix: 'answer-' })
 		try {
 			scratch.write(
-				`requests/journey-selection-${String(PPID)}.json`,
+				`requests/selection-${String(PPID)}.json`,
 				JSON.stringify(createCaptureDiscoveryRequest(PPID, ARGV, CONFIG)),
 			)
 			await withEnvironment({ CAPTURE_REQUESTS: resolve(scratch.path, 'requests') }, async () => {
@@ -4725,7 +4715,7 @@ describe('answerCaptureDiscovery', () => {
 					projects: [PROJECT],
 				}),
 			).toBe(false)
-			const file = `requests/journey-selection-${String(PPID)}.json`
+			const file = `requests/selection-${String(PPID)}.json`
 			scratch.write(file, '{')
 			expect(
 				await answerCaptureDiscovery({
@@ -4782,7 +4772,7 @@ describe('answerCaptureDiscovery', () => {
 		const scratch = createScratch({ prefix: 'answer-' })
 		try {
 			scratch.write(
-				`requests/journey-selection-${String(PPID)}.json`,
+				`requests/selection-${String(PPID)}.json`,
 				JSON.stringify(createCaptureDiscoveryRequest(PPID, ARGV, CONFIG, patch)),
 			)
 			const failure = await readCaptureRejection(
@@ -4806,7 +4796,7 @@ describe('answerCaptureDiscovery', () => {
 		const scratch = createScratch({ prefix: 'answer-' })
 		try {
 			scratch.write(
-				`requests/journey-selection-${String(PPID)}.json`,
+				`requests/selection-${String(PPID)}.json`,
 				JSON.stringify(createCaptureDiscoveryRequest(PPID, ARGV, CONFIG)),
 			)
 			const prior = JSON.stringify({ pid: process.pid + 1, projects: [] })
@@ -5543,7 +5533,7 @@ describe('buildCaptureWrapper', { timeout: FIXTURE_TIMEOUT }, () => {
 			const base = resolveCaptureRelative(process.cwd(), scratch.path)
 			const config = `${base}/journey.config.ts`
 			scratch.write(
-				`requests/journey-selection-${String(process.ppid)}.json`,
+				`requests/selection-${String(process.ppid)}.json`,
 				JSON.stringify(createCaptureDiscoveryRequest(process.ppid, process.argv.slice(1), config)),
 			)
 			const result = await withEnvironment(
@@ -5611,10 +5601,7 @@ describe('buildCaptureWrapper', { timeout: FIXTURE_TIMEOUT }, () => {
 				variants: ['wide'],
 				args: process.argv.slice(1),
 			})
-			scratch.write(
-				`requests/journey-selection-${String(process.ppid)}.json`,
-				JSON.stringify(request),
-			)
+			scratch.write(`requests/selection-${String(process.ppid)}.json`, JSON.stringify(request))
 			scratch.write('states/pages/inbox--wide.png', 'frame')
 			const result = await withEnvironment(
 				{ [CAPTURE_REQUESTS_FLAG]: resolve(scratch.path, 'requests'), [CAPTURE_FLAG]: '1' },
