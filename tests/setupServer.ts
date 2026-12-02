@@ -2989,6 +2989,10 @@ export class PopulationFixture {
 			writeCapturePopulation(this.root, population)
 			this.#write('.gitignore', 'tmp/\n')
 			execFileSync('git', ['init', '--quiet'], { cwd: this.root, windowsHide: true })
+			execFileSync('git', ['config', 'core.autocrlf', 'false'], {
+				cwd: this.root,
+				windowsHide: true,
+			})
 			execFileSync('git', ['add', '.'], { cwd: this.root, windowsHide: true })
 			execFileSync(
 				'git',
@@ -3708,6 +3712,10 @@ export class IntegrityFixture {
 				this.write('fixture with spaces.config.ts', 'export default {}\n')
 				this.write('.gitignore', 'tmp/\n')
 				execFileSync('git', ['init', '--quiet'], { cwd: this.root, windowsHide: true })
+				execFileSync('git', ['config', 'core.autocrlf', 'false'], {
+					cwd: this.root,
+					windowsHide: true,
+				})
 				execFileSync('git', ['add', '.'], { cwd: this.root, windowsHide: true })
 				execFileSync(
 					'git',
