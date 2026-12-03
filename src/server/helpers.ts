@@ -4043,6 +4043,7 @@ export function renderCaptureProgressEvent(
 			failures: [],
 			overhead: event.overhead,
 			unhandled: event.unhandled,
+			spans: [],
 		})
 		return `  ${summary}`
 	}

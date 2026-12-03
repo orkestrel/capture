@@ -175,6 +175,77 @@ describe('CaptureFollower', () => {
 		}
 	})
 
+	it('folds the trailing stage span into run spans and keeps the elapsed time at the end line', async () => {
+		const scratch = createScratch({ prefix: 'follower-spans-' })
+		const stdout: string[] = []
+		const file = `${CAPTURE_DEFAULTS.requests}/runs/run-1/selected.progress.jsonl`
+		const lines = [
+			{ event: 'init', version: 2, wall: 1000, bail: 1, time: 0, pid: process.pid },
+			{
+				event: 'module',
+				project: 'journey:light-390',
+				module: 'mail.test.ts',
+				state: 'passed',
+				duration: 40,
+				time: 50,
+				pid: process.pid,
+			},
+			{ event: 'end', reason: 'passed', overhead: 1, unhandled: [], time: 60, pid: process.pid },
+			{
+				event: 'span',
+				category: 'stage',
+				label: 'journey:selected',
+				phase: 'end',
+				duration: 5000,
+				detail: 'light-390',
+				time: 5000,
+				pid: process.pid,
+			},
+		]
+		try {
+			scratch.write(file, `${lines.map((line) => JSON.stringify(line)).join('\n')}\n`)
+			const exit = await createCaptureFollower({
+				root: scratch.path,
+				requests: CAPTURE_DEFAULTS.requests,
+				stdout: (text) => stdout.push(text),
+				json: true,
+				interval: 20,
+			}).follow()
+			expect(exit).toBe(0)
+			const records = stdout
+				.join('')
+				.trim()
+				.split('\n')
+				.map((line) => parseJSON(line))
+			expect(records).toHaveLength(4)
+			expect(records[2]).toMatchObject({
+				event: { event: 'end' },
+				run: {
+					state: 'passed',
+					elapsed: 60,
+					spans: [
+						{ scope: 'project', name: 'journey:light-390', duration: 40 },
+						{ scope: 'module', name: 'mail.test.ts', duration: 40 },
+					],
+				},
+			})
+			expect(records[3]).toMatchObject({
+				event: { event: 'span', category: 'stage' },
+				run: {
+					state: 'passed',
+					elapsed: 60,
+					spans: [
+						{ scope: 'stage', name: 'journey:selected (light-390)', duration: 5000 },
+						{ scope: 'project', name: 'journey:light-390', duration: 40 },
+						{ scope: 'module', name: 'mail.test.ts', duration: 40 },
+					],
+				},
+			})
+		} finally {
+			scratch.destroy()
+		}
+	})
+
 	it('settles exit 0 when an empty or partial progress file has no init line and its holder releases', async () => {
 		const scratch = createScratch({ prefix: 'follower-partial-' })
 		const stdout: string[] = []

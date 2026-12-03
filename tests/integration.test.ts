@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { isRecord, parseJSON } from '@orkestrel/contract'
+import { readProgress } from '@orkestrel/test/server'
 import { buildCaptureArguments } from '@src/server'
 import { describe, expect, it } from 'vitest'
 import { CONSUMER_CASE, CONSUMER_FINAL } from './fixtures/capture/consumer/constants.js'
@@ -76,7 +77,28 @@ describe(
 					.map((line) => parseJSON(line))
 				expect(lines.filter((line) => isRecord(line) && line.event === 'init')).toHaveLength(1)
 				expect(lines.at(0)).toMatchObject({ event: 'init', bail: 1 })
-				expect(lines.at(-1)).toMatchObject({ event: 'end', reason: 'passed' })
+				// The runner appends the stage span line after Vitest's end line.
+				expect(lines.at(-2)).toMatchObject({ event: 'end', reason: 'passed' })
+				const span = lines.at(-1)
+				expect(span).toMatchObject({
+					event: 'span',
+					category: 'stage',
+					label: 'journey:selected',
+					phase: 'end',
+				})
+				const duration =
+					isRecord(span) && typeof span.duration === 'number' ? span.duration : Number.NaN
+				expect(Number.isSafeInteger(duration)).toBe(true)
+				expect(duration).toBeGreaterThanOrEqual(0)
+				const runs = readProgress(resolve(consumer.root, progress))
+				expect(runs).toHaveLength(1)
+				expect(runs[0]?.spans).toContainEqual(
+					expect.objectContaining({
+						scope: 'stage',
+						name: expect.stringMatching(/^journey:selected \(/u),
+						duration,
+					}),
+				)
 				const reading = await consumer.drive([
 					resolve(CAPTURE_WORKSPACE_ROOT, 'dist/bin/main.js'),
 					'progress',

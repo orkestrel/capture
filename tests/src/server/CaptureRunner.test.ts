@@ -1,7 +1,7 @@
 import * as core from '@src/core'
 import * as server from '@src/server'
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 import { isRecord, parseJSON } from '@orkestrel/contract'
 import { isRunning } from '@orkestrel/test/server'
 import { isCaptureRun } from '@src/core'
@@ -357,6 +357,71 @@ describe('CaptureRunner', { timeout: FIXTURE_TIMEOUT }, () => {
 				)
 				expect(run.stderr).not.toContain('\r')
 				expect(run.stderr).not.toContain('\x1b')
+			})
+
+			it('appends an ended stage span line covering the integrity pass to the stage progress file', async () => {
+				const run = await base.run(command, ['pages:mail', '--variant', COMPOSED_FIRST])
+				expect(run.code === 0 ? 0 : run.stderr).toBe(0)
+				const id = readCaptureInvocationId(run.stdout)
+				const lines = base
+					.read(`${base.requests}/${CAPTURE_RUNS_DIRECTORY}/${id}/${stage}.progress.jsonl`)
+					.toString('utf8')
+					.trimEnd()
+					.split('\n')
+				const span: unknown = parseJSON(lines.at(-1) ?? '')
+				const integrity: unknown = parseJSON(
+					run.stdout
+						.split(/\r\n|\n/u)
+						.find((line) => line.startsWith(INTEGRITY))
+						?.slice(INTEGRITY.length) ?? '',
+				)
+				const duration =
+					isRecord(span) && typeof span.duration === 'number' ? span.duration : Number.NaN
+				const measured =
+					isRecord(integrity) && typeof integrity.duration === 'number'
+						? integrity.duration
+						: Number.NaN
+				expect(span).toEqual({
+					event: 'span',
+					category: 'stage',
+					label: `${command}:${stage}`,
+					phase: 'end',
+					duration,
+					detail: COMPOSED_FIRST,
+					time: duration,
+					pid: process.pid,
+				})
+				expect(Number.isSafeInteger(duration)).toBe(true)
+				// The stage span runs from before the child starts, so it covers the integrity pass after it.
+				expect(duration).toBeGreaterThanOrEqual(Math.round(measured))
+			})
+
+			it('appends a failed stage span line after a launched child fails', async () => {
+				const run = await base.run(command, ['pages:mail'], {
+					environment: { CAPTURE_PRODUCER_MODE: 'failed-child' },
+				})
+				expect(run.code).toBe(1)
+				const id = readCaptureInvocationId(run.stdout)
+				const lines = base
+					.read(`${base.requests}/${CAPTURE_RUNS_DIRECTORY}/${id}/${stage}.progress.jsonl`)
+					.toString('utf8')
+					.trimEnd()
+					.split('\n')
+				const span: unknown = parseJSON(lines.at(-1) ?? '')
+				const duration =
+					isRecord(span) && typeof span.duration === 'number' ? span.duration : Number.NaN
+				expect(span).toEqual({
+					event: 'span',
+					category: 'stage',
+					label: `${command}:${stage}`,
+					phase: 'failed',
+					duration,
+					detail: command === 'journey' ? VARIANTS.join(', ') : COMPOSED_FIRST,
+					time: duration,
+					pid: process.pid,
+				})
+				expect(Number.isSafeInteger(duration)).toBe(true)
+				expect(duration).toBeGreaterThanOrEqual(0)
 			})
 
 			it('exits 1 when no requested project held applicable work', async () => {
@@ -1918,6 +1983,43 @@ describe('CaptureRunner', { timeout: FIXTURE_TIMEOUT }, () => {
 				expect(owner.stdout).toContain('"reason":"refused before execution"')
 				for (const run of [stale, scoped, owner]) expect(run.stdout).not.toContain('NEXT ')
 				expect(fixture.stages).toHaveLength(before)
+			} finally {
+				fixture.destroy()
+			}
+		})
+
+		it('writes no stage span line when a stage is refused before its child launches', async () => {
+			const fixture = new ComposedFixture({ core, server })
+			try {
+				expect((await fixture.refresh()).code).toBe(0)
+				expect((await fixture.run('journey', ['all'])).code).toBe(0)
+				downgradeCaptureFixture(fixture.root, COMPOSED_DIRECTORY)
+				const stdout: string[] = []
+				const code = await createCaptureRunner({
+					command: 'journey',
+					root: fixture.root,
+					config: fixture.config,
+					requests: fixture.requests,
+					argv: ['pages:mail'],
+					stdout: (text) => {
+						stdout.push(text)
+						// The stage line names its report inside the invocation directory before the stamp
+						// starts, so the directory exists for any line the refused stage could append.
+						const report = /report=(.+?); records=/u.exec(text)?.[1]
+						if (report !== undefined) mkdirSync(dirname(report), { recursive: true })
+					},
+					stderr: () => undefined,
+				}).execute()
+				expect(code).toBe(1)
+				expect(stdout.join('')).toContain('"reason":"refused before execution"')
+				const directory = resolve(
+					fixture.root,
+					fixture.requests,
+					CAPTURE_RUNS_DIRECTORY,
+					readCaptureInvocationId(stdout.join('')),
+				)
+				expect(existsSync(directory)).toBe(true)
+				expect(readdirSync(directory)).not.toContain('selected.progress.jsonl')
 			} finally {
 				fixture.destroy()
 			}

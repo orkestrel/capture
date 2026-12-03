@@ -22,7 +22,7 @@ import { StringDecoder } from 'node:string_decoder'
 import { attempt, isSafeInteger } from '@orkestrel/contract'
 import { createNDJSONParser } from '@orkestrel/ndjson'
 import { inspectProcess } from '@orkestrel/process/server'
-import { extractProgressEvents } from '@orkestrel/test/server'
+import { computeProgressSpans, extractProgressEvents } from '@orkestrel/test/server'
 import { CaptureError, describeCaptureError } from '@src/core'
 import { CaptureNarrator } from './CaptureNarrator.js'
 import { CAPTURE_EXIT, CAPTURE_PROGRESS_FOLLOW, CAPTURE_RUNS_DIRECTORY } from './constants.js'
@@ -74,6 +74,7 @@ export class CaptureFollower implements CaptureFollowerInterface {
 		}
 	>()
 	readonly #failures: ProgressFailure[] = []
+	readonly #events: ProgressEvent[] = []
 	#parser: NDJSONParserInterface = createNDJSONParser()
 	#decoder = new StringDecoder('utf8')
 	#request: CaptureRequest | undefined = undefined
@@ -90,6 +91,7 @@ export class CaptureFollower implements CaptureFollowerInterface {
 	#initTime = 0
 	#bail = 0
 	#lastTime = 0
+	#endTime: number | undefined = undefined
 	#firstCaseTime: number | undefined = undefined
 	#endReason: ProgressEndReason | undefined = undefined
 	#overhead: number | undefined = undefined
@@ -171,6 +173,7 @@ export class CaptureFollower implements CaptureFollowerInterface {
 		this.#cases.clear()
 		this.#projects.clear()
 		this.#failures.length = 0
+		this.#events.length = 0
 		this.#done = 0
 		this.#planned = 0
 		this.#passed = 0
@@ -180,6 +183,7 @@ export class CaptureFollower implements CaptureFollowerInterface {
 		this.#initTime = 0
 		this.#bail = 0
 		this.#lastTime = 0
+		this.#endTime = undefined
 		this.#firstCaseTime = undefined
 		this.#endReason = undefined
 		this.#overhead = undefined
@@ -342,10 +346,12 @@ export class CaptureFollower implements CaptureFollowerInterface {
 			this.#cases.clear()
 			this.#projects.clear()
 			this.#failures.length = 0
+			this.#events.length = 0
 			this.#done = 0
 			this.#planned = 0
 			this.#passed = 0
 			this.#failed = 0
+			this.#endTime = undefined
 			this.#firstCaseTime = undefined
 			this.#endReason = undefined
 			this.#overhead = undefined
@@ -407,11 +413,13 @@ export class CaptureFollower implements CaptureFollowerInterface {
 			}
 		} else if (event.event === 'end') {
 			this.#ended = true
+			this.#endTime = event.time
 			this.#endReason = event.reason
 			this.#overhead = event.overhead
 			this.#unhandled = event.unhandled
 			this.#cases.clear()
 		}
+		this.#events.push(event)
 		if (this.#options.json === true) {
 			const run = this.#buildRun(Date.now())
 			const update: CaptureProgressUpdate = {
@@ -455,10 +463,12 @@ export class CaptureFollower implements CaptureFollowerInterface {
 		const exact =
 			projects.length > 0 &&
 			projects.every((project) => project.modules > 0 && project.collected >= project.modules)
+		// The runner's stage span line follows Vitest's end line, so an ended run reads its clock at the end line.
+		const last = this.#endTime ?? this.#lastTime
 		const elapsed = this.#ended
-			? Math.max(0, this.#lastTime - this.#initTime)
+			? Math.max(0, last - this.#initTime)
 			: Math.max(0, now - this.#initWall)
-		const span = this.#firstCaseTime === undefined ? 0 : this.#lastTime - this.#firstCaseTime
+		const span = this.#firstCaseTime === undefined ? 0 : last - this.#firstCaseTime
 		const rate = this.#done > 0 && span > 0 ? (this.#done / span) * 60_000 : undefined
 		const remaining =
 			!this.#ended && exact && rate !== undefined && this.#planned > this.#done
@@ -485,6 +495,7 @@ export class CaptureFollower implements CaptureFollowerInterface {
 			failures: this.#failures,
 			overhead: this.#overhead,
 			unhandled: this.#unhandled,
+			spans: computeProgressSpans(this.#events),
 		}
 	}
 

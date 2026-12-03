@@ -1,4 +1,5 @@
 import type { Result } from '@orkestrel/contract'
+import type { ProgressSpanEvent } from '@orkestrel/test/server'
 import type { CapturePortfolioRoot, CaptureRequest } from '@src/core'
 import type {
 	CaptureChangePlan,
@@ -16,8 +17,9 @@ import type {
 	CaptureStagePlan,
 	CaptureWriteHandler,
 } from './types.js'
-import { rmSync } from 'node:fs'
+import { appendFileSync, rmSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { performance } from 'node:perf_hooks'
 import { attempt, isFailure, isSuccess, settle } from '@orkestrel/contract'
 import {
 	CAPTURE_LOOKUPS_FILE,
@@ -517,6 +519,7 @@ export class CaptureRunner implements CaptureRunnerInterface {
 		const { root } = this.#options
 		const report = resolve(invocation.directory, `${plan.command}-${stage.name}.json`)
 		const log = resolve(invocation.directory, `${plan.command}-${stage.name}.log`)
+		const progress = resolve(invocation.directory, `${stage.name}${CAPTURE_PROGRESS_SUFFIX}`)
 		const selected = stage.variants.flatMap((variant) =>
 			plan.projects.filter((project) => project.variant === variant),
 		)
@@ -524,7 +527,7 @@ export class CaptureRunner implements CaptureRunnerInterface {
 			entry: resolve(root, CAPTURE_VITEST_ENTRY),
 			config: resolve(root, plan.config),
 			report,
-			progress: resolve(invocation.directory, `${stage.name}${CAPTURE_PROGRESS_SUFFIX}`),
+			progress,
 			...(plan.bail === undefined ? {} : { bail: plan.bail }),
 			projects: selected.map((project) => project.name),
 			filter: plan.filter,
@@ -558,6 +561,7 @@ export class CaptureRunner implements CaptureRunnerInterface {
 			this.#stdout(
 				`${plan.command} ${stage.name}: ${stage.variants.join(', ')}; ${plan.selector}${plan.case === undefined ? '' : ' (case-scoped)'}; report=${report}; records=${plan.directory}/${CAPTURE_RUNS_DIRECTORY}/${invocation.id}/${stage.name}/<variant>.json\n`,
 			)
+			const started = performance.now()
 			const stamped = await settle(() =>
 				integrity.stamp({
 					request,
@@ -580,10 +584,13 @@ export class CaptureRunner implements CaptureRunnerInterface {
 			if (isFailure(stamped)) {
 				if (invocation.launched(log)) {
 					this.#narrator.line(renderCaptureStage(stage.name, 'failed', projectNames, plan.selector))
+					this.#span(progress, plan, stage, 'failed', performance.now() - started)
 				}
 				throw stamped.error
 			}
 			const result = stamped.value
+			// The stamp's own duration starts after the child exits, so the stage span reads the runner's clock.
+			this.#span(progress, plan, stage, 'end', performance.now() - started)
 			this.#stdout(
 				`INTEGRITY ${JSON.stringify({
 					command: plan.command,
@@ -615,6 +622,28 @@ export class CaptureRunner implements CaptureRunnerInterface {
 		} finally {
 			invocation.retract()
 		}
+	}
+
+	// Appends the stage's span line to its progress file; a failed append never fails the stage.
+	#span(
+		progress: string,
+		plan: CaptureRunPlan,
+		stage: CaptureStagePlan,
+		phase: 'end' | 'failed',
+		elapsed: number,
+	): void {
+		const duration = Math.max(0, Math.round(elapsed))
+		const line: ProgressSpanEvent = {
+			event: 'span',
+			category: 'stage',
+			label: `${plan.command}:${stage.name}`,
+			phase,
+			duration,
+			detail: stage.variants.join(', '),
+			time: duration,
+			pid: process.pid,
+		}
+		attempt(() => appendFileSync(progress, `${JSON.stringify(line)}\n`))
 	}
 
 	async #resolve(
