@@ -182,6 +182,26 @@ describe('CaptureFollower', () => {
 		const lines = [
 			{ event: 'init', version: 2, wall: 1000, bail: 1, time: 0, pid: process.pid },
 			{
+				event: 'collected',
+				project: 'journey:light-390',
+				module: 'mail.test.ts',
+				planned: 1,
+				errors: [],
+				time: 5,
+				pid: process.pid,
+			},
+			{
+				event: 'case',
+				id: 'case-1',
+				project: 'journey:light-390',
+				module: 'mail.test.ts',
+				name: 'opens inbox',
+				state: 'passed',
+				duration: 20,
+				time: 30,
+				pid: process.pid,
+			},
+			{
 				event: 'module',
 				project: 'journey:light-390',
 				module: 'mail.test.ts',
@@ -217,30 +237,123 @@ describe('CaptureFollower', () => {
 				.trim()
 				.split('\n')
 				.map((line) => parseJSON(line))
-			expect(records).toHaveLength(4)
-			expect(records[2]).toMatchObject({
+			expect(records).toHaveLength(6)
+			expect(records[4]).toMatchObject({
 				event: { event: 'end' },
 				run: {
 					state: 'passed',
 					elapsed: 60,
+					rate: 1200,
 					spans: [
 						{ scope: 'project', name: 'journey:light-390', duration: 40 },
 						{ scope: 'module', name: 'mail.test.ts', duration: 40 },
+						{ scope: 'case', name: 'opens inbox', duration: 20 },
 					],
 				},
 			})
-			expect(records[3]).toMatchObject({
+			expect(records[5]).toMatchObject({
 				event: { event: 'span', category: 'stage' },
 				run: {
 					state: 'passed',
 					elapsed: 60,
+					rate: 1200,
 					spans: [
 						{ scope: 'stage', name: 'journey:selected (light-390)', duration: 5000 },
 						{ scope: 'project', name: 'journey:light-390', duration: 40 },
 						{ scope: 'module', name: 'mail.test.ts', duration: 40 },
+						{ scope: 'case', name: 'opens inbox', duration: 20 },
 					],
 				},
 			})
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('keeps live rate and remaining on Vitest event time when a failed stage span arrives without an end line', async () => {
+		const scratch = createScratch({ prefix: 'follower-failed-span-' })
+		const stdout: string[] = []
+		const file = `${CAPTURE_DEFAULTS.requests}/runs/run-1/selected.progress.jsonl`
+		const lines = [
+			{ event: 'init', version: 2, wall: 1000, bail: 1, time: 0, pid: 999999 },
+			{
+				event: 'start',
+				specifications: [{ project: 'journey:light-390', module: 'mail.test.ts' }],
+				time: 2,
+				pid: 999999,
+			},
+			{
+				event: 'collected',
+				project: 'journey:light-390',
+				module: 'mail.test.ts',
+				planned: 2,
+				errors: [],
+				time: 5,
+				pid: 999999,
+			},
+			{
+				event: 'case',
+				id: 'case-1',
+				project: 'journey:light-390',
+				module: 'mail.test.ts',
+				name: 'opens inbox',
+				state: 'passed',
+				duration: 20,
+				time: 30,
+				pid: 999999,
+			},
+			{
+				event: 'module',
+				project: 'journey:light-390',
+				module: 'mail.test.ts',
+				state: 'failed',
+				duration: 40,
+				time: 50,
+				pid: 999999,
+			},
+			{
+				event: 'span',
+				category: 'stage',
+				label: 'journey:selected',
+				phase: 'failed',
+				duration: 5000,
+				detail: 'light-390',
+				time: 5000,
+				pid: process.pid,
+			},
+		]
+		try {
+			scratch.write(file, `${lines.map((line) => JSON.stringify(line)).join('\n')}\n`)
+			const exit = await createCaptureFollower({
+				root: scratch.path,
+				requests: CAPTURE_DEFAULTS.requests,
+				stdout: (text) => stdout.push(text),
+				json: true,
+				interval: 20,
+				alive: () => false,
+			}).follow()
+			expect(exit).toBe(0)
+			const records = stdout
+				.join('')
+				.trim()
+				.split('\n')
+				.map((line) => parseJSON(line))
+			expect(records).toHaveLength(7)
+			expect(records[5]).toMatchObject({
+				event: { event: 'span', category: 'stage', phase: 'failed' },
+				run: {
+					state: 'live',
+					rate: 1500,
+					remaining: 40,
+					spans: [
+						{ scope: 'stage', name: 'journey:selected (light-390)', duration: 5000 },
+						{ scope: 'project', name: 'journey:light-390', duration: 40 },
+						{ scope: 'module', name: 'mail.test.ts', duration: 40 },
+						{ scope: 'case', name: 'opens inbox', duration: 20 },
+					],
+				},
+			})
+			expect(records[6]).toEqual({ file, interrupted: true })
 		} finally {
 			scratch.destroy()
 		}

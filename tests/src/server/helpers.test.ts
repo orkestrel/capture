@@ -5255,6 +5255,32 @@ describe('readCaptureProgress', () => {
 		}
 	})
 
+	it('reads a stage whose file holds only a stage span line as holding no run', () => {
+		const scratch = createScratch({ prefix: 'progress-' })
+		try {
+			scratch.write(
+				`${REQUESTS}/runs/run-1/selected.progress.jsonl`,
+				`${JSON.stringify({
+					event: 'span',
+					category: 'stage',
+					label: 'journey:selected',
+					phase: 'end',
+					duration: 50,
+					detail: 'light-390',
+					time: 50,
+					pid: 4242,
+				})}\n`,
+			)
+			expect(readCaptureProgress(scratch.path, REQUESTS)).toEqual({
+				file: `${REQUESTS}/runs/run-1/selected.progress.jsonl`,
+				runs: [],
+				uninspected: [],
+			})
+		} finally {
+			scratch.destroy()
+		}
+	})
+
 	it('reads a run whose writer has ended as interrupted, and one whose writer the host cannot inspect as uninspected', () => {
 		const scratch = createScratch({ prefix: 'progress-' })
 		try {

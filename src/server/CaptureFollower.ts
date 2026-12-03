@@ -337,7 +337,8 @@ export class CaptureFollower implements CaptureFollowerInterface {
 	}
 
 	#apply(event: ProgressEvent): void {
-		this.#lastTime = event.time
+		// Stage spans carry the runner's clock rather than Vitest's, so only child events advance #lastTime.
+		if (!(event.event === 'span' && event.category === 'stage')) this.#lastTime = event.time
 		if (event.event === 'init') {
 			this.#initPid = isSafeInteger(event.pid) && event.pid > 0 ? event.pid : undefined
 			this.#initWall = event.wall
