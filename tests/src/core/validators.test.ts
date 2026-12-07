@@ -1,18 +1,26 @@
 import {
 	CAPTURE_VERSION,
+	isCaptureCollection,
 	isCaptureDestination,
 	isCaptureDigestReference,
 	isCaptureExpandedManifest,
+	isCaptureGeometry,
 	isCaptureHash,
 	isCaptureHashes,
+	isCaptureLookup,
+	isCaptureLookupJournal,
+	isCaptureManifest,
 	isCaptureManifestDocument,
 	isCapturePath,
 	isCapturePattern,
+	isCaptureReceipt,
 	isCaptureRequest,
 	isCaptureRun,
 	isCaptureSegment,
 	isCaptureSelector,
+	isCaptureStamp,
 } from '@src/core'
+import { isRecord } from '@orkestrel/contract'
 import { createHostileValues } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
@@ -24,6 +32,7 @@ import {
 	createIdentityFixture,
 	createLookupFixture,
 	createManifestFixture,
+	createReceiptFixture,
 	createRegistryFixture,
 	createRequestFixture,
 	createRunFixture,
@@ -56,6 +65,7 @@ describe('capture guards', () => {
 		expect(isCaptureExpandedManifest(createManifestFixture())).toBe(true)
 		const manifest = { ...createManifestFixture(), collections: [CAPTURE_COLLECTION_FIXTURE] }
 		expect(isCaptureExpandedManifest(manifest)).toBe(true)
+		expect(isCaptureManifest(manifest)).toBe(false)
 		expect(isCaptureExpandedManifest({ ...createManifestFixture(), collections: [{}] })).toBe(false)
 		expect(isCaptureExpandedManifest({ ...createManifestFixture(), version: 1 })).toBe(false)
 	})
@@ -67,6 +77,318 @@ describe('capture guards', () => {
 		expect(isCaptureDigestReference({ ...reference, files: 'abc' })).toBe(false)
 		expect(isCaptureDigestReference({ ...reference, digest: undefined })).toBe(false)
 		expect(isCaptureDigestReference({ ...reference, patterns: ['../src'] })).toBe(false)
+	})
+
+	describe('closed record guards and open geometry', () => {
+		const stamp = createStampFixture()
+		const inputs = 'b'.repeat(64)
+		const closedCases: ReadonlyArray<readonly [string, (value: unknown) => boolean, unknown]> = [
+			...CAPTURE_GUARD_CASES.filter(([name]) => name !== 'isCaptureGeometry').map(
+				([name, guard, positive]) => [name, guard, positive] as const,
+			),
+			[
+				'isCaptureExpandedManifest',
+				isCaptureExpandedManifest,
+				{ ...createManifestFixture(), collections: [CAPTURE_COLLECTION_FIXTURE] },
+			],
+			[
+				'isCaptureDigestReference',
+				isCaptureDigestReference,
+				{ patterns: ['src/**'], files: FIXTURE_HASH, digest: FIXTURE_HASH },
+			],
+			[
+				'isCaptureManifestDocument',
+				isCaptureManifestDocument,
+				{
+					version: CAPTURE_VERSION,
+					populations: {
+						[FIXTURE_HASH]: stamp.shared.files,
+						[inputs]: createLookupFixture().inputs,
+					},
+					registry: createRegistryFixture(),
+					entries: {
+						'pages/inbox--light-390.png': {
+							...stamp,
+							shared: { ...stamp.shared, files: FIXTURE_HASH },
+						},
+					},
+					lookups: [{ ...createLookupFixture(), inputs }],
+					collections: [
+						{
+							...CAPTURE_COLLECTION_FIXTURE,
+							inputs: { ...CAPTURE_COLLECTION_FIXTURE.inputs, files: inputs },
+						},
+					],
+				},
+			],
+		]
+
+		it.each(closedCases)(
+			'refuses enumerable and non-enumerable extra keys in %s',
+			(_name, guard, positive) => {
+				if (!isRecord(positive)) throw new Error('Expected record fixture')
+				expect(guard({ ...positive, extra: true })).toBe(false)
+				const hidden = Object.defineProperty({ ...positive }, 'extra', {
+					value: true,
+					enumerable: false,
+				})
+				expect(guard(hidden)).toBe(false)
+			},
+		)
+
+		it('refuses enumerable and non-enumerable extra keys on nested closed records', () => {
+			const receipt = createReceiptFixture()
+			expect(isCaptureReceipt({ ...receipt, report: { ...receipt.report, extra: true } })).toBe(
+				false,
+			)
+			expect(
+				isCaptureReceipt({
+					...receipt,
+					report: Object.defineProperty({ ...receipt.report }, 'extra', {
+						value: true,
+						enumerable: false,
+					}),
+				}),
+			).toBe(false)
+
+			const lookup = createLookupFixture()
+			expect(isCaptureLookup({ ...lookup, run: { ...lookup.run, extra: true } })).toBe(false)
+			expect(
+				isCaptureLookup({
+					...lookup,
+					run: Object.defineProperty({ ...lookup.run }, 'extra', {
+						value: true,
+						enumerable: false,
+					}),
+				}),
+			).toBe(false)
+
+			expect(isCaptureStamp({ ...stamp, image: { ...stamp.image, extra: true } })).toBe(false)
+			expect(
+				isCaptureStamp({
+					...stamp,
+					image: Object.defineProperty({ ...stamp.image }, 'extra', {
+						value: true,
+						enumerable: false,
+					}),
+				}),
+			).toBe(false)
+
+			expect(
+				isCaptureCollection({
+					...CAPTURE_COLLECTION_FIXTURE,
+					run: { ...CAPTURE_COLLECTION_FIXTURE.run, extra: true },
+				}),
+			).toBe(false)
+			expect(
+				isCaptureCollection({
+					...CAPTURE_COLLECTION_FIXTURE,
+					report: Object.defineProperty({ ...CAPTURE_COLLECTION_FIXTURE.report }, 'extra', {
+						value: true,
+						enumerable: false,
+					}),
+				}),
+			).toBe(false)
+		})
+
+		it('refuses non-enumerable extra keys on lookups in isCaptureLookupJournal without spread stripping', () => {
+			const storedLookup = { ...createLookupFixture(), inputs: FIXTURE_HASH }
+			const journal = {
+				version: CAPTURE_VERSION,
+				populations: { [FIXTURE_HASH]: createLookupFixture().inputs },
+				lookups: [storedLookup],
+			}
+			expect(isCaptureLookupJournal(journal)).toBe(true)
+			expect(
+				isCaptureLookupJournal({
+					...journal,
+					lookups: [{ ...storedLookup, extra: true }],
+				}),
+			).toBe(false)
+			expect(
+				isCaptureLookupJournal({
+					...journal,
+					lookups: [
+						Object.defineProperty({ ...storedLookup }, 'extra', {
+							value: true,
+							enumerable: false,
+						}),
+					],
+				}),
+			).toBe(false)
+			expect(
+				isCaptureLookupJournal({
+					...journal,
+					lookups: [
+						{
+							...storedLookup,
+							run: Object.defineProperty({ ...storedLookup.run }, 'extra', {
+								value: true,
+								enumerable: false,
+							}),
+						},
+					],
+				}),
+			).toBe(false)
+		})
+
+		it('refuses non-enumerable extra keys on populations and entries dictionaries', () => {
+			const storedStamp = { ...stamp, shared: { ...stamp.shared, files: FIXTURE_HASH } }
+			const storedCollection = {
+				...CAPTURE_COLLECTION_FIXTURE,
+				inputs: { ...CAPTURE_COLLECTION_FIXTURE.inputs, files: inputs },
+			}
+			const document = {
+				version: CAPTURE_VERSION,
+				populations: { [FIXTURE_HASH]: stamp.shared.files, [inputs]: createLookupFixture().inputs },
+				registry: createRegistryFixture(),
+				entries: { 'pages/inbox--light-390.png': storedStamp },
+				lookups: [{ ...createLookupFixture(), inputs }],
+				collections: [storedCollection],
+			}
+			expect(
+				isCaptureLookupJournal({
+					version: CAPTURE_VERSION,
+					populations: { [FIXTURE_HASH]: stamp.shared.files, extra: {} },
+					lookups: [],
+				}),
+			).toBe(false)
+			expect(
+				isCaptureLookupJournal({
+					version: CAPTURE_VERSION,
+					populations: Object.defineProperty({ [FIXTURE_HASH]: stamp.shared.files }, 'extra', {
+						value: {},
+						enumerable: false,
+					}),
+					lookups: [],
+				}),
+			).toBe(false)
+			expect(
+				isCaptureManifestDocument({
+					...document,
+					populations: Object.defineProperty({ [FIXTURE_HASH]: stamp.shared.files }, 'extra', {
+						value: {},
+						enumerable: false,
+					}),
+				}),
+			).toBe(false)
+			expect(
+				isCaptureManifest({
+					...createManifestFixture(),
+					entries: Object.defineProperty({ 'pages/inbox--light-390.png': stamp }, 'extra', {
+						value: {},
+						enumerable: false,
+					}),
+				}),
+			).toBe(false)
+			expect(
+				isCaptureExpandedManifest({
+					...createManifestFixture(),
+					entries: Object.defineProperty({ 'pages/inbox--light-390.png': stamp }, '../a.png', {
+						value: stamp,
+						enumerable: false,
+					}),
+				}),
+			).toBe(false)
+			expect(
+				isCaptureManifestDocument({
+					...document,
+					entries: Object.defineProperty(
+						{ 'pages/inbox--light-390.png': storedStamp },
+						'../a.png',
+						{ value: storedStamp, enumerable: false },
+					),
+				}),
+			).toBe(false)
+		})
+
+		it('refuses non-enumerable extra keys on stored stamps and collections in isCaptureManifestDocument', () => {
+			const storedStamp = { ...stamp, shared: { ...stamp.shared, files: FIXTURE_HASH } }
+			const storedCollection = {
+				...CAPTURE_COLLECTION_FIXTURE,
+				inputs: { ...CAPTURE_COLLECTION_FIXTURE.inputs, files: inputs },
+			}
+			const document = {
+				version: CAPTURE_VERSION,
+				populations: { [FIXTURE_HASH]: stamp.shared.files, [inputs]: createLookupFixture().inputs },
+				registry: createRegistryFixture(),
+				entries: { 'pages/inbox--light-390.png': storedStamp },
+				lookups: [{ ...createLookupFixture(), inputs }],
+				collections: [storedCollection],
+			}
+			expect(
+				isCaptureManifestDocument({
+					...document,
+					entries: {
+						'pages/inbox--light-390.png': Object.defineProperty({ ...storedStamp }, 'extra', {
+							value: true,
+							enumerable: false,
+						}),
+					},
+				}),
+			).toBe(false)
+			expect(
+				isCaptureManifestDocument({
+					...document,
+					entries: {
+						'pages/inbox--light-390.png': {
+							...storedStamp,
+							image: Object.defineProperty({ ...storedStamp.image }, 'extra', {
+								value: true,
+								enumerable: false,
+							}),
+						},
+					},
+				}),
+			).toBe(false)
+			expect(
+				isCaptureManifestDocument({
+					...document,
+					collections: [
+						Object.defineProperty({ ...storedCollection }, 'extra', {
+							value: true,
+							enumerable: false,
+						}),
+					],
+				}),
+			).toBe(false)
+			expect(
+				isCaptureManifestDocument({
+					...document,
+					collections: [
+						{
+							...storedCollection,
+							run: Object.defineProperty({ ...storedCollection.run }, 'extra', {
+								value: true,
+								enumerable: false,
+							}),
+						},
+					],
+				}),
+			).toBe(false)
+		})
+
+		it('keeps isCaptureGeometry open for foreign extra properties while refusing arrays', () => {
+			expect(isCaptureGeometry({ name: 'light-390', width: 390, height: 844, extra: true })).toBe(
+				true,
+			)
+			expect(
+				isCaptureGeometry(
+					Object.defineProperty({ name: 'light-390', width: 390, height: 844 }, 'extra', {
+						value: true,
+						enumerable: false,
+					}),
+				),
+			).toBe(true)
+			expect(
+				isCaptureGeometry(
+					Object.assign(Object.create({ name: 'light-390' }), { width: 390, height: 844 }),
+				),
+			).toBe(true)
+			expect(
+				isCaptureGeometry(Object.assign([], { name: 'light-390', width: 390, height: 844 })),
+			).toBe(false)
+		})
 	})
 })
 
@@ -218,6 +540,30 @@ describe('capture path vocabulary', () => {
 		expect(isCaptureHashes({ '../a.ts': FIXTURE_HASH })).toBe(false)
 		expect(isCaptureHashes({ 'a.ts': 'x' })).toBe(false)
 		expect(isCaptureHashes({ 'A.ts': FIXTURE_HASH, 'a.ts': FIXTURE_HASH })).toBe(false)
+		expect(
+			isCaptureHashes(
+				Object.defineProperty({ 'src/a.ts': FIXTURE_HASH }, '../a.ts', {
+					value: FIXTURE_HASH,
+					enumerable: false,
+				}),
+			),
+		).toBe(false)
+		expect(
+			isCaptureHashes(
+				Object.defineProperty({ 'src/a.ts': FIXTURE_HASH }, 'extra', {
+					value: 'x',
+					enumerable: false,
+				}),
+			),
+		).toBe(false)
+		expect(
+			isCaptureHashes(
+				Object.defineProperty({ 'A.ts': FIXTURE_HASH }, 'a.ts', {
+					value: FIXTURE_HASH,
+					enumerable: false,
+				}),
+			),
+		).toBe(false)
 		expect(isCaptureHashes([])).toBe(false)
 	})
 })

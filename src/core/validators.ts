@@ -24,11 +24,16 @@ import type {
 import {
 	arrayOf,
 	holds,
+	isBoolean,
 	isFiniteNumber,
-	isObject,
+	isNonEmptyString,
 	isRecord,
 	isSafeInteger,
 	isString,
+	literalOf,
+	objectOf,
+	recordOf,
+	whereOf,
 } from '@orkestrel/contract'
 import { CAPTURE_VERSION } from './constants.js'
 
@@ -155,15 +160,14 @@ export function isCaptureHash(value: unknown): value is string {
  * ```
  */
 export function isCaptureHashes(value: unknown): value is Readonly<Record<string, string>> {
-	return holds(
-		() =>
-			isRecord(value) &&
-			Object.entries(value).every(
-				([file, digest]) => isCapturePath(file) && isCaptureHash(digest),
-			) &&
-			new Set(Object.keys(value).map((file) => file.toLowerCase())).size ===
-				Object.keys(value).length,
-	)
+	return holds(() => {
+		if (!isRecord(value)) return false
+		const files = Object.getOwnPropertyNames(value)
+		return (
+			files.every((file) => isCapturePath(file) && isCaptureHash(value[file])) &&
+			new Set(files.map((file) => file.toLowerCase())).size === files.length
+		)
+	})
 }
 
 /**
@@ -179,13 +183,11 @@ export function isCaptureHashes(value: unknown): value is Readonly<Record<string
  * ```
  */
 export function isCaptureSources(value: unknown): value is CaptureSources {
-	return holds(
-		() =>
-			isRecord(value) &&
-			arrayOf(isCapturePattern)(value.own) &&
-			arrayOf(isCapturePattern)(value.shared) &&
-			arrayOf(isCapturePattern)(value.tests),
-	)
+	return recordOf({
+		own: arrayOf(isCapturePattern),
+		shared: arrayOf(isCapturePattern),
+		tests: arrayOf(isCapturePattern),
+	})(value)
 }
 
 /**
@@ -201,16 +203,12 @@ export function isCaptureSources(value: unknown): value is CaptureSources {
  * ```
  */
 export function isCaptureIdentity(value: unknown): value is CaptureIdentity {
-	return holds(
-		() =>
-			isRecord(value) &&
-			isCaptureSegment(value.id) &&
-			isCaptureSegment(value.stage) &&
-			typeof value.pid === 'number' &&
-			isSafeInteger(value.pid) &&
-			value.pid > 0 &&
-			isCapturePath(value.config),
-	)
+	return recordOf({
+		id: isCaptureSegment,
+		stage: isCaptureSegment,
+		pid: whereOf(isSafeInteger, (pid) => pid > 0),
+		config: isCapturePath,
+	})(value)
 }
 
 /**
@@ -226,20 +224,26 @@ export function isCaptureIdentity(value: unknown): value is CaptureIdentity {
  * ```
  */
 export function isCaptureRequest(value: unknown): value is CaptureRequest {
-	return holds(
-		() =>
-			isRecord(value) &&
-			isCaptureIdentity(value) &&
-			value.version === CAPTURE_VERSION &&
-			(value.command === 'journey' || value.command === 'capture') &&
-			(value.mode === undefined || (typeof value.mode === 'string' && value.mode.trim() !== '')) &&
-			isCaptureSelector(value.selector) &&
-			arrayOf(isCaptureSegment)(value.variants) &&
-			value.variants.length > 0 &&
-			arrayOf(isString)(value.args) &&
-			(value.case === undefined || (typeof value.case === 'string' && value.case.trim() !== '')) &&
-			(value.state === undefined || (value.command === 'capture' && isCaptureSegment(value.state))),
-	)
+	return whereOf(
+		recordOf(
+			{
+				id: isCaptureSegment,
+				stage: isCaptureSegment,
+				pid: whereOf(isSafeInteger, (pid) => pid > 0),
+				config: isCapturePath,
+				version: literalOf(CAPTURE_VERSION),
+				command: literalOf('journey', 'capture'),
+				mode: whereOf(isString, (mode) => mode.trim() !== ''),
+				selector: isCaptureSelector,
+				variants: whereOf(arrayOf(isCaptureSegment), (variants) => variants.length > 0),
+				args: arrayOf(isString),
+				case: whereOf(isString, (name) => name.trim() !== ''),
+				state: isCaptureSegment,
+			},
+			['mode', 'case', 'state'],
+		),
+		(request) => request.state === undefined || request.command === 'capture',
+	)(value)
 }
 
 /**
@@ -260,16 +264,13 @@ export function isCaptureRequest(value: unknown): value is CaptureRequest {
  * ```
  */
 export function isCaptureDeclaration(value: unknown): value is CaptureDeclaration {
-	return holds(
-		() =>
-			isRecord(value) &&
-			typeof value.case === 'string' &&
-			value.case.trim() !== '' &&
-			isCaptureSelector(value.owner) &&
-			isCaptureSegment(value.variant) &&
-			typeof value.eligible === 'boolean' &&
-			arrayOf(isCaptureSegment)(value.states),
-	)
+	return recordOf({
+		case: whereOf(isString, (name) => name.trim() !== ''),
+		owner: isCaptureSelector,
+		variant: isCaptureSegment,
+		eligible: isBoolean,
+		states: arrayOf(isCaptureSegment),
+	})(value)
 }
 
 /**
@@ -285,22 +286,21 @@ export function isCaptureDeclaration(value: unknown): value is CaptureDeclaratio
  * ```
  */
 export function isCaptureDestination(value: unknown): value is CaptureDestination {
-	return holds(
-		() =>
-			isRecord(value) &&
-			isCaptureSegment(value.portfolio) &&
-			isCaptureSegment(value.state) &&
-			isCaptureSegment(value.scope) &&
-			isCaptureSegment(value.part) &&
-			(value.section === undefined || isCaptureSegment(value.section)) &&
-			isCaptureSegment(value.variant) &&
-			typeof value.project === 'string' &&
-			value.project !== '' &&
-			isCapturePath(value.file) &&
-			typeof value.case === 'string' &&
-			value.case.trim() !== '' &&
-			isCaptureSources(value.sources),
-	)
+	return recordOf(
+		{
+			portfolio: isCaptureSegment,
+			state: isCaptureSegment,
+			scope: isCaptureSegment,
+			part: isCaptureSegment,
+			section: isCaptureSegment,
+			variant: isCaptureSegment,
+			project: isNonEmptyString,
+			file: isCapturePath,
+			case: whereOf(isString, (name) => name.trim() !== ''),
+			sources: isCaptureSources,
+		},
+		['section'],
+	)(value)
 }
 
 /**
@@ -316,13 +316,22 @@ export function isCaptureDestination(value: unknown): value is CaptureDestinatio
  * ```
  */
 export function isCaptureEntry(value: unknown): value is CaptureEntry {
-	return holds(
-		() =>
-			isRecord(value) &&
-			isCaptureDestination(value) &&
-			isFiniteNumber(value.duration) &&
-			value.duration >= 0,
-	)
+	return recordOf(
+		{
+			portfolio: isCaptureSegment,
+			state: isCaptureSegment,
+			scope: isCaptureSegment,
+			part: isCaptureSegment,
+			section: isCaptureSegment,
+			variant: isCaptureSegment,
+			project: isNonEmptyString,
+			file: isCapturePath,
+			case: whereOf(isString, (name) => name.trim() !== ''),
+			sources: isCaptureSources,
+			duration: whereOf(isFiniteNumber, (duration) => duration >= 0),
+		},
+		['section'],
+	)(value)
 }
 
 /**
@@ -338,7 +347,10 @@ export function isCaptureEntry(value: unknown): value is CaptureEntry {
  * ```
  */
 export function isCaptureArtifact(value: unknown): value is CaptureArtifact {
-	return holds(() => isRecord(value) && isCapturePath(value.file) && isCaptureHash(value.digest))
+	return recordOf({
+		file: isCapturePath,
+		digest: isCaptureHash,
+	})(value)
 }
 
 /**
@@ -354,24 +366,27 @@ export function isCaptureArtifact(value: unknown): value is CaptureArtifact {
  * ```
  */
 export function isCaptureRun(value: unknown): value is CaptureRun {
-	return holds(
-		() =>
-			isRecord(value) &&
-			value.version === CAPTURE_VERSION &&
-			isCaptureSegment(value.variant) &&
-			typeof value.time === 'string' &&
-			Number.isFinite(Date.parse(value.time)) &&
-			typeof value.complete === 'boolean' &&
-			typeof value.reference === 'boolean' &&
-			arrayOf(isCaptureDeclaration)(value.declarations) &&
-			arrayOf(isCaptureDestination)(value.registry) &&
-			arrayOf(isString)(value.passed) &&
-			arrayOf(isCaptureSegment)(value.observed) &&
-			arrayOf(isCaptureEntry)(value.entries) &&
-			(value.artifact === undefined || isCaptureArtifact(value.artifact)) &&
-			((value.identity === undefined && value.request === undefined) ||
-				(isCaptureIdentity(value.identity) && isCaptureRequest(value.request))),
-	)
+	return whereOf(
+		recordOf(
+			{
+				version: literalOf(CAPTURE_VERSION),
+				identity: isCaptureIdentity,
+				request: isCaptureRequest,
+				variant: isCaptureSegment,
+				time: whereOf(isString, (time) => Number.isFinite(Date.parse(time))),
+				complete: isBoolean,
+				reference: isBoolean,
+				artifact: isCaptureArtifact,
+				declarations: arrayOf(isCaptureDeclaration),
+				registry: arrayOf(isCaptureDestination),
+				passed: arrayOf(isString),
+				observed: arrayOf(isCaptureSegment),
+				entries: arrayOf(isCaptureEntry),
+			},
+			['identity', 'request', 'artifact'],
+		),
+		(run) => (run.identity === undefined) === (run.request === undefined),
+	)(value)
 }
 
 /**
@@ -387,13 +402,11 @@ export function isCaptureRun(value: unknown): value is CaptureRun {
  * ```
  */
 export function isCaptureDigest(value: unknown): value is CaptureDigest {
-	return holds(
-		() =>
-			isRecord(value) &&
-			arrayOf(isCapturePattern)(value.patterns) &&
-			isCaptureHashes(value.files) &&
-			isCaptureHash(value.digest),
-	)
+	return recordOf({
+		patterns: arrayOf(isCapturePattern),
+		files: isCaptureHashes,
+		digest: isCaptureHash,
+	})(value)
 }
 
 /**
@@ -409,21 +422,16 @@ export function isCaptureDigest(value: unknown): value is CaptureDigest {
  * ```
  */
 export function isCaptureReceipt(value: unknown): value is CaptureReceipt {
-	return holds(
-		() =>
-			isRecord(value) &&
-			value.version === CAPTURE_VERSION &&
-			isCaptureSegment(value.variant) &&
-			typeof value.time === 'string' &&
-			Number.isFinite(Date.parse(value.time)) &&
-			isRecord(value.report) &&
-			isCapturePath(value.report.file) &&
-			isCaptureHash(value.report.digest) &&
-			isCaptureHashes(value.inputs) &&
-			arrayOf(isCaptureDeclaration)(value.declarations) &&
-			arrayOf(isCaptureDestination)(value.registry) &&
-			typeof value.complete === 'boolean',
-	)
+	return recordOf({
+		version: literalOf(CAPTURE_VERSION),
+		variant: isCaptureSegment,
+		time: whereOf(isString, (time) => Number.isFinite(Date.parse(time))),
+		report: recordOf({ file: isCapturePath, digest: isCaptureHash }),
+		inputs: isCaptureHashes,
+		declarations: arrayOf(isCaptureDeclaration),
+		registry: arrayOf(isCaptureDestination),
+		complete: isBoolean,
+	})(value)
 }
 
 /**
@@ -439,14 +447,12 @@ export function isCaptureReceipt(value: unknown): value is CaptureReceipt {
  * ```
  */
 export function isCaptureRegistry(value: unknown): value is CaptureRegistry {
-	return holds(
-		() =>
-			isRecord(value) &&
-			value.version === CAPTURE_VERSION &&
-			arrayOf(isCaptureReceipt)(value.receipts) &&
-			arrayOf(isCaptureDestination)(value.entries) &&
-			isCaptureHash(value.digest),
-	)
+	return recordOf({
+		version: literalOf(CAPTURE_VERSION),
+		receipts: arrayOf(isCaptureReceipt),
+		entries: arrayOf(isCaptureDestination),
+		digest: isCaptureHash,
+	})(value)
 }
 
 /**
@@ -462,20 +468,15 @@ export function isCaptureRegistry(value: unknown): value is CaptureRegistry {
  * ```
  */
 export function isCaptureLookup(value: unknown): value is CaptureLookup {
-	return holds(
-		() =>
-			isRecord(value) &&
-			isCaptureHash(value.registry) &&
-			isCaptureSegment(value.variant) &&
-			typeof value.case === 'string' &&
-			value.case.trim() !== '' &&
-			isCaptureSelector(value.owner) &&
-			arrayOf(isCaptureSegment)(value.states) &&
-			isCaptureHashes(value.inputs) &&
-			isRecord(value.run) &&
-			isCapturePath(value.run.file) &&
-			isCaptureHash(value.run.digest),
-	)
+	return recordOf({
+		registry: isCaptureHash,
+		variant: isCaptureSegment,
+		case: whereOf(isString, (name) => name.trim() !== ''),
+		owner: isCaptureSelector,
+		states: arrayOf(isCaptureSegment),
+		inputs: isCaptureHashes,
+		run: recordOf({ file: isCapturePath, digest: isCaptureHash }),
+	})(value)
 }
 
 /**
@@ -492,23 +493,32 @@ export function isCaptureLookup(value: unknown): value is CaptureLookup {
  * ```
  */
 export function isCaptureLookupJournal(value: unknown): value is CaptureLookupJournal {
-	return holds(
-		() =>
-			isRecord(value) &&
-			(value.collections === undefined || arrayOf(isCaptureCollection)(value.collections)) &&
-			value.version === CAPTURE_VERSION &&
-			(value.manifest === undefined || isCaptureHash(value.manifest)) &&
-			isRecord(value.populations) &&
-			Object.entries(value.populations).every(
-				([digest, inputs]) => isCaptureHash(digest) && isCaptureHashes(inputs),
-			) &&
-			arrayOf(
-				(entry) =>
-					isRecord(entry) &&
-					isCaptureHash(entry.inputs) &&
-					isCaptureLookup({ ...entry, inputs: {} }),
-			)(value.lookups),
-	)
+	return recordOf(
+		{
+			collections: arrayOf(isCaptureCollection),
+			version: literalOf(CAPTURE_VERSION),
+			manifest: isCaptureHash,
+			populations: (
+				populations: unknown,
+			): populations is Readonly<Record<string, Readonly<Record<string, string>>>> =>
+				isRecord(populations) &&
+				Object.getOwnPropertyNames(populations).every(
+					(digest) => isCaptureHash(digest) && isCaptureHashes(populations[digest]),
+				),
+			lookups: arrayOf(
+				recordOf({
+					registry: isCaptureHash,
+					variant: isCaptureSegment,
+					case: whereOf(isString, (name) => name.trim() !== ''),
+					owner: isCaptureSelector,
+					states: arrayOf(isCaptureSegment),
+					inputs: isCaptureHash,
+					run: recordOf({ file: isCapturePath, digest: isCaptureHash }),
+				}),
+			),
+		},
+		['collections', 'manifest'],
+	)(value)
 }
 
 /**
@@ -524,28 +534,35 @@ export function isCaptureLookupJournal(value: unknown): value is CaptureLookupJo
  * ```
  */
 export function isCaptureStamp(value: unknown): value is CaptureStamp {
-	return holds(
-		() =>
-			isRecord(value) &&
-			isCaptureEntry(value) &&
-			isCaptureIdentity(value.identity) &&
-			typeof value.time === 'string' &&
-			Number.isFinite(Date.parse(value.time)) &&
-			typeof value.commit === 'string' &&
-			/^[a-f0-9]{40,64}$/u.test(value.commit) &&
-			arrayOf(isCapturePath)(value.dirty) &&
-			isCaptureHashes(value.own) &&
-			isCaptureDigest(value.shared) &&
-			isCaptureHashes(value.tests) &&
-			isCaptureHash(value.registry) &&
-			isRecord(value.image) &&
-			isCaptureHash(value.image.digest) &&
-			isFiniteNumber(value.image.size) &&
-			isSafeInteger(value.image.size) &&
-			value.image.size > 0 &&
-			isFiniteNumber(value.image.modified) &&
-			value.image.modified >= 0,
-	)
+	return recordOf(
+		{
+			portfolio: isCaptureSegment,
+			state: isCaptureSegment,
+			scope: isCaptureSegment,
+			part: isCaptureSegment,
+			section: isCaptureSegment,
+			variant: isCaptureSegment,
+			project: isNonEmptyString,
+			file: isCapturePath,
+			case: whereOf(isString, (name) => name.trim() !== ''),
+			sources: isCaptureSources,
+			duration: whereOf(isFiniteNumber, (duration) => duration >= 0),
+			identity: isCaptureIdentity,
+			time: whereOf(isString, (time) => Number.isFinite(Date.parse(time))),
+			commit: whereOf(isString, (commit) => /^[a-f0-9]{40,64}$/u.test(commit)),
+			dirty: arrayOf(isCapturePath),
+			own: isCaptureHashes,
+			shared: isCaptureDigest,
+			tests: isCaptureHashes,
+			registry: isCaptureHash,
+			image: recordOf({
+				digest: isCaptureHash,
+				size: whereOf(isSafeInteger, (size) => size > 0),
+				modified: whereOf(isFiniteNumber, (modified) => modified >= 0),
+			}),
+		},
+		['section'],
+	)(value)
 }
 
 /**
@@ -556,22 +573,21 @@ export function isCaptureStamp(value: unknown): value is CaptureStamp {
  *
  * @example
  * ```ts
- * isCaptureManifest(readCaptureManifest(JSON.parse(text), file)) // true for an expanded manifest.json
+ * isCaptureManifest({ version: 2, registry, entries: {}, lookups: [] }) // true for a bare manifest
  * isCaptureManifest('manifest') // false
  * ```
  */
 export function isCaptureManifest(value: unknown): value is CaptureManifest {
-	return holds(
-		() =>
-			isRecord(value) &&
-			value.version === CAPTURE_VERSION &&
-			isCaptureRegistry(value.registry) &&
-			isRecord(value.entries) &&
-			Object.entries(value.entries).every(
-				([key, stamp]) => isCapturePath(key) && isCaptureStamp(stamp),
-			) &&
-			arrayOf(isCaptureLookup)(value.lookups),
-	)
+	return recordOf({
+		version: literalOf(CAPTURE_VERSION),
+		registry: isCaptureRegistry,
+		entries: (entries: unknown): entries is Readonly<Record<string, CaptureStamp>> =>
+			isRecord(entries) &&
+			Object.getOwnPropertyNames(entries).every(
+				(key) => isCapturePath(key) && isCaptureStamp(entries[key]),
+			),
+		lookups: arrayOf(isCaptureLookup),
+	})(value)
 }
 
 /**
@@ -587,21 +603,14 @@ export function isCaptureManifest(value: unknown): value is CaptureManifest {
  * ```
  */
 export function isCaptureCollection(value: unknown): value is CaptureCollectionReceipt {
-	return holds(
-		() =>
-			isRecord(value) &&
-			isCaptureHash(value.registry) &&
-			isCaptureSegment(value.variant) &&
-			typeof value.project === 'string' &&
-			value.project.trim() !== '' &&
-			isCaptureDigest(value.inputs) &&
-			isRecord(value.run) &&
-			isCapturePath(value.run.file) &&
-			isCaptureHash(value.run.digest) &&
-			isRecord(value.report) &&
-			isCapturePath(value.report.file) &&
-			isCaptureHash(value.report.digest),
-	)
+	return recordOf({
+		project: whereOf(isString, (project) => project.trim() !== ''),
+		registry: isCaptureHash,
+		variant: isCaptureSegment,
+		inputs: isCaptureDigest,
+		run: recordOf({ file: isCapturePath, digest: isCaptureHash }),
+		report: recordOf({ file: isCapturePath, digest: isCaptureHash }),
+	})(value)
 }
 
 /**
@@ -617,12 +626,20 @@ export function isCaptureCollection(value: unknown): value is CaptureCollectionR
  * ```
  */
 export function isCaptureExpandedManifest(value: unknown): value is CaptureExpandedManifest {
-	return holds(
-		() =>
-			isCaptureManifest(value) &&
-			isRecord(value) &&
-			(value.collections === undefined || arrayOf(isCaptureCollection)(value.collections)),
-	)
+	return recordOf(
+		{
+			version: literalOf(CAPTURE_VERSION),
+			registry: isCaptureRegistry,
+			entries: (entries: unknown): entries is Readonly<Record<string, CaptureStamp>> =>
+				isRecord(entries) &&
+				Object.getOwnPropertyNames(entries).every(
+					(key) => isCapturePath(key) && isCaptureStamp(entries[key]),
+				),
+			lookups: arrayOf(isCaptureLookup),
+			collections: arrayOf(isCaptureCollection),
+		},
+		['collections'],
+	)(value)
 }
 
 /**
@@ -638,13 +655,11 @@ export function isCaptureExpandedManifest(value: unknown): value is CaptureExpan
  * ```
  */
 export function isCaptureDigestReference(value: unknown): value is CaptureDigestReference {
-	return holds(
-		() =>
-			isRecord(value) &&
-			arrayOf(isCapturePattern)(value.patterns) &&
-			isCaptureHash(value.files) &&
-			isCaptureHash(value.digest),
-	)
+	return recordOf({
+		patterns: arrayOf(isCapturePattern),
+		files: isCaptureHash,
+		digest: isCaptureHash,
+	})(value)
 }
 
 /**
@@ -661,32 +676,80 @@ export function isCaptureDigestReference(value: unknown): value is CaptureDigest
  * ```
  */
 export function isCaptureManifestDocument(value: unknown): value is CaptureManifestDocument {
-	return holds(
-		() =>
-			isRecord(value) &&
-			// The population table and the lookup references follow the journal's table rule.
-			isCaptureLookupJournal({
-				version: value.version,
-				populations: value.populations,
-				lookups: value.lookups,
-			}) &&
-			isCaptureRegistry(value.registry) &&
-			isRecord(value.entries) &&
-			Object.entries(value.entries).every(
-				([key, stamp]) =>
-					isCapturePath(key) &&
-					isRecord(stamp) &&
-					isCaptureDigestReference(stamp.shared) &&
-					isCaptureStamp({ ...stamp, shared: { ...stamp.shared, files: {} } }),
-			) &&
-			(value.collections === undefined ||
-				arrayOf(
-					(entry) =>
-						isRecord(entry) &&
-						isCaptureDigestReference(entry.inputs) &&
-						isCaptureCollection({ ...entry, inputs: { ...entry.inputs, files: {} } }),
-				)(value.collections)),
-	)
+	return recordOf(
+		{
+			version: literalOf(CAPTURE_VERSION),
+			populations: (
+				populations: unknown,
+			): populations is Readonly<Record<string, Readonly<Record<string, string>>>> =>
+				isRecord(populations) &&
+				Object.getOwnPropertyNames(populations).every(
+					(digest) => isCaptureHash(digest) && isCaptureHashes(populations[digest]),
+				),
+			registry: isCaptureRegistry,
+			entries: (
+				entries: unknown,
+			): entries is Readonly<
+				Record<string, Omit<CaptureStamp, 'shared'> & { readonly shared: CaptureDigestReference }>
+			> =>
+				isRecord(entries) &&
+				Object.getOwnPropertyNames(entries).every(
+					(key) =>
+						isCapturePath(key) &&
+						recordOf(
+							{
+								portfolio: isCaptureSegment,
+								state: isCaptureSegment,
+								scope: isCaptureSegment,
+								part: isCaptureSegment,
+								section: isCaptureSegment,
+								variant: isCaptureSegment,
+								project: isNonEmptyString,
+								file: isCapturePath,
+								case: whereOf(isString, (name) => name.trim() !== ''),
+								sources: isCaptureSources,
+								duration: whereOf(isFiniteNumber, (duration) => duration >= 0),
+								identity: isCaptureIdentity,
+								time: whereOf(isString, (time) => Number.isFinite(Date.parse(time))),
+								commit: whereOf(isString, (commit) => /^[a-f0-9]{40,64}$/u.test(commit)),
+								dirty: arrayOf(isCapturePath),
+								own: isCaptureHashes,
+								shared: isCaptureDigestReference,
+								tests: isCaptureHashes,
+								registry: isCaptureHash,
+								image: recordOf({
+									digest: isCaptureHash,
+									size: whereOf(isSafeInteger, (size) => size > 0),
+									modified: whereOf(isFiniteNumber, (modified) => modified >= 0),
+								}),
+							},
+							['section'],
+						)(entries[key]),
+				),
+			lookups: arrayOf(
+				recordOf({
+					registry: isCaptureHash,
+					variant: isCaptureSegment,
+					case: whereOf(isString, (name) => name.trim() !== ''),
+					owner: isCaptureSelector,
+					states: arrayOf(isCaptureSegment),
+					inputs: isCaptureHash,
+					run: recordOf({ file: isCapturePath, digest: isCaptureHash }),
+				}),
+			),
+			collections: arrayOf(
+				recordOf({
+					project: whereOf(isString, (project) => project.trim() !== ''),
+					registry: isCaptureHash,
+					variant: isCaptureSegment,
+					inputs: isCaptureDigestReference,
+					run: recordOf({ file: isCapturePath, digest: isCaptureHash }),
+					report: recordOf({ file: isCapturePath, digest: isCaptureHash }),
+				}),
+			),
+		},
+		['collections'],
+	)(value)
 }
 
 /**
@@ -702,18 +765,11 @@ export function isCaptureManifestDocument(value: unknown): value is CaptureManif
  * ```
  */
 export function isCaptureGeometry(value: unknown): value is CaptureViewport {
-	return holds(
-		() =>
-			isObject(value) &&
-			'name' in value &&
-			isCaptureSegment(value.name) &&
-			'width' in value &&
-			isFiniteNumber(value.width) &&
-			value.width > 0 &&
-			'height' in value &&
-			isFiniteNumber(value.height) &&
-			value.height > 0,
-	)
+	return objectOf({
+		name: isCaptureSegment,
+		width: whereOf(isFiniteNumber, (width) => width > 0),
+		height: whereOf(isFiniteNumber, (height) => height > 0),
+	})(value)
 }
 
 /**
@@ -729,14 +785,10 @@ export function isCaptureGeometry(value: unknown): value is CaptureViewport {
  * ```
  */
 export function isCaptureBox(value: unknown): value is CaptureBox {
-	return holds(
-		() =>
-			isRecord(value) &&
-			isFiniteNumber(value.x) &&
-			isFiniteNumber(value.y) &&
-			isFiniteNumber(value.width) &&
-			value.width > 0 &&
-			isFiniteNumber(value.height) &&
-			value.height > 0,
-	)
+	return recordOf({
+		x: isFiniteNumber,
+		y: isFiniteNumber,
+		width: whereOf(isFiniteNumber, (width) => width > 0),
+		height: whereOf(isFiniteNumber, (height) => height > 0),
+	})(value)
 }
