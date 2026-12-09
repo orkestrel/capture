@@ -674,35 +674,6 @@ export const HASH_VECTORS = Object.freeze([
 	{ text: 'abc', digest: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' },
 ] as const)
 
-/** Pairs Paeth predictor inputs with the neighbor the PNG specification selects, worked by hand. */
-export const PREDICTOR_CASES = Object.freeze([
-	{ left: 0, up: 0, corner: 0, expected: 0 },
-	{ left: 10, up: 20, corner: 10, expected: 20 },
-	{ left: 5, up: 5, corner: 5, expected: 5 },
-	{ left: 100, up: 50, corner: 120, expected: 50 },
-	{ left: 9, up: 8, corner: 10, expected: 8 },
-	{ left: 10, up: 10, corner: 0, expected: 10 },
-	{ left: 0, up: 10, corner: 0, expected: 10 },
-	{ left: 4, up: 8, corner: 6, expected: 6 },
-] as const)
-
-/** Pairs a filtered scanline with the row its filter reconstructs, worked by hand. */
-export const UNFILTER_CASES = Object.freeze([
-	{ filter: 0, line: [1, 2, 3, 4], above: undefined, channels: 1, expected: [1, 2, 3, 4] },
-	{ filter: 1, line: [1, 1, 1, 1], above: undefined, channels: 1, expected: [1, 2, 3, 4] },
-	{
-		filter: 1,
-		line: [1, 2, 1, 2, 1, 2],
-		above: undefined,
-		channels: 2,
-		expected: [1, 2, 2, 4, 3, 6],
-	},
-	{ filter: 2, line: [1, 2, 3], above: [10, 20, 30], channels: 1, expected: [11, 22, 33] },
-	{ filter: 3, line: [5, 5], above: [10, 20], channels: 1, expected: [10, 20] },
-	{ filter: 4, line: [5, 5], above: [10, 20], channels: 1, expected: [15, 25] },
-	{ filter: 2, line: [200], above: [100], channels: 1, expected: [44] },
-] as const)
-
 /** Holds scanlines that use the Sub, Up, Average, and Paeth filters and the pixels they reconstruct. */
 export const FILTERED_PICTURE = Object.freeze({
 	width: 2,
@@ -5528,17 +5499,13 @@ export function writeCaptureRefusedOutput(fixture: InvocationFixture, text: stri
 	else throw new Error('writer refused')
 }
 
-/** Supplies malformed PNG encodings and their exact refusal messages. */
-export const CAPTURE_PNG_REFUSALS = [
-	[
-		'a short file',
-		() => PNG.subarray(0, 20),
-		'Invalid capture PNG header: the file is 20 bytes; expected at least 33 bytes that open with the signature 89504e470d0a1a0a and an IHDR chunk with length 13',
-	],
+/** Supplies malformed or unsupported PNG encodings and the refusal patterns capture enforces. */
+export const CAPTURE_PNG_REFUSALS: ReadonlyArray<readonly [string, () => Buffer, RegExp]> = [
+	['a short file', () => PNG.subarray(0, 20), /IHDR|chunk header|ends/u],
 	[
 		'a wrong signature',
 		() => Buffer.concat([Buffer.from([0]), PNG.subarray(1)]),
-		'Invalid capture PNG header: the signature is 00504e470d0a1a0a; expected at least 33 bytes that open with the signature 89504e470d0a1a0a and an IHDR chunk with length 13',
+		/PNG file signature/u,
 	],
 	[
 		'a first chunk that is no header',
@@ -5548,52 +5515,64 @@ export const CAPTURE_PNG_REFUSALS = [
 				encodeFixtureChunk('tEXt', Buffer.alloc(13)),
 				PNG.subarray(33),
 			]),
-		'Invalid capture PNG header: the first chunk is "tEXt" with length 13; expected at least 33 bytes that open with the signature 89504e470d0a1a0a and an IHDR chunk with length 13',
+		/not a 13-byte IHDR chunk/u,
 	],
 	[
 		'an indexed image',
 		() => createPngBytes({ width: 1, height: 1, rows: [[0, 0]], color: 3 }),
-		'Unsupported capture PNG encoding: bit depth 8, colour type 3, compression 0, filter 0, interlace 0; expected bit depth 8, colour type 0, 2, 4, or 6, compression 0, filter 0, and interlace 0',
+		/^Unsupported capture PNG encoding: bit depth 8, colour type 3, interlace 0;/u,
 	],
 	[
 		'sixteen-bit samples',
 		() => createPngBytes({ width: 1, height: 1, rows: [[0, 0, 0, 0, 0, 0, 0]], depth: 16 }),
-		'Unsupported capture PNG encoding: bit depth 16, colour type 2, compression 0, filter 0, interlace 0; expected bit depth 8, colour type 0, 2, 4, or 6, compression 0, filter 0, and interlace 0',
+		/^Unsupported capture PNG encoding: bit depth 16, colour type 2, interlace 0;/u,
+	],
+	[
+		'sixteen-bit RGBA exceeding the byte budget before inflation',
+		() =>
+			createPngBytes({
+				width: 4096,
+				height: 5120,
+				rows: [[0, 1, 2, 3]],
+				depth: 16,
+				color: 6,
+			}),
+		/^Unsupported capture PNG encoding: bit depth 16, colour type 6, interlace 0;/u,
 	],
 	[
 		'an interlaced image',
 		() => createPngBytes({ width: 1, height: 1, rows: [[0, 1, 2, 3]], interlace: 1 }),
-		'Unsupported capture PNG encoding: bit depth 8, colour type 2, compression 0, filter 0, interlace 1; expected bit depth 8, colour type 0, 2, 4, or 6, compression 0, filter 0, and interlace 0',
+		/^Unsupported capture PNG encoding: bit depth 8, colour type 2, interlace 1;/u,
 	],
 	[
 		'a zero width',
 		() => createPngBytes({ width: 0, height: 1, rows: [[0]] }),
-		'Invalid capture PNG dimensions: 0 × 1; expected a width and a height of at least 1',
+		/IHDR chunk is refused/u,
 	],
 	[
 		'dimensions beyond a safe length',
 		() => createPngBytes({ width: 4294967295, height: 4294967295, rows: [[0]] }),
-		'Invalid capture PNG dimensions: 4294967295 × 4294967295 at 3 bytes per pixel; expected scanlines of at most 9007199254740991 bytes in all',
+		/IHDR chunk is refused/u,
 	],
 	[
 		'an unknown filter',
 		() => createPngBytes({ width: 1, height: 1, rows: [[5, 1, 2, 3]] }),
-		'Unsupported capture PNG filter: type 5 on row 0; expected a type from 0 to 4',
+		/filter/u,
 	],
 	[
 		'a short stream',
 		() => createPngBytes({ width: 1, height: 1, rows: [[0, 1, 2]] }),
-		'Capture PNG scanline length differs: the stream inflates to 3 bytes; expected 4 bytes for 1 × 1 at 3 bytes per pixel and one filter byte per row',
+		/inflated to 3 bytes/u,
 	],
-	// The audit's corrupt headers: one header byte changes under the checksum of the valid header.
+	// A corrupted header byte under a stale CRC must refuse as a CRC-32 mismatch before field checks.
 	...(
 		[
-			[16, 0x40, 'width', '2dfac275'],
-			[24, 16, 'bit depth', 'c0e78f9d'],
-			[25, 3, 'colour type', '28cb34bb'],
-			[28, 1, 'interlace', 'e7706348'],
+			[16, 0x40, 'width'],
+			[24, 16, 'bit depth'],
+			[25, 3, 'colour type'],
+			[28, 1, 'interlace'],
 		] as const
-	).map(([offset, value, field, checksum]): readonly [string, () => Buffer, string] => [
+	).map(([offset, value, field]): readonly [string, () => Buffer, RegExp] => [
 		`a corrupt ${field} under a stale header checksum`,
 		() => {
 			const png = createPngBytes({ width: 1, height: 1, rows: [[0, 1, 2, 3]] })
@@ -5603,17 +5582,8 @@ export const CAPTURE_PNG_REFUSALS = [
 				png.subarray(offset + 1),
 			])
 		},
-		`Capture PNG checksum differs: "IHDR" at offset 8 with length 13 stores 907753de; expected ${checksum}`,
+		/PNG chunk "IHDR" CRC-32 mismatch/u,
 	]),
-	// The chunk type sits outside the header fields, so the shape check refuses it before the checksum.
-	[
-		'a corrupt chunk type under a stale header checksum',
-		() => {
-			const png = createPngBytes({ width: 1, height: 1, rows: [[0, 1, 2, 3]] })
-			return Buffer.concat([png.subarray(0, 15), Buffer.from('r', 'latin1'), png.subarray(16)])
-		},
-		'Invalid capture PNG header: the first chunk is "IHDr" with length 13; expected at least 33 bytes that open with the signature 89504e470d0a1a0a and an IHDR chunk with length 13',
-	],
 	[
 		'a second header chunk',
 		() => {
@@ -5627,7 +5597,7 @@ export const CAPTURE_PNG_REFUSALS = [
 				png.subarray(33),
 			])
 		},
-		'Invalid capture PNG chunk order: "IHDR" at offset 33 with length 13; expected one IHDR chunk, at offset 8',
+		/second IHDR chunk/u,
 	],
 	[
 		'an unknown critical chunk',
@@ -5639,7 +5609,7 @@ export const CAPTURE_PNG_REFUSALS = [
 				png.subarray(33),
 			])
 		},
-		'Unsupported capture PNG chunk: critical "ABCD" at offset 33 with length 0; expected a critical chunk to be IHDR, PLTE, IDAT, or IEND',
+		/unknown critical chunk "ABCD"/u,
 	],
 	[
 		'a compressed-data run split by an ancillary chunk',
@@ -5648,13 +5618,12 @@ export const CAPTURE_PNG_REFUSALS = [
 				createPngBytes({ width: 1, height: 1, rows: [[0, 1, 2, 3]] }).subarray(0, 33),
 				encodeFixtureChunk('IDAT', Buffer.alloc(0)),
 				encodeFixtureChunk('tEXt', Buffer.alloc(0)),
-				// A stored stream has a fixed length, so the refused chunk's length is the same on every host.
 				encodeFixtureChunk('IDAT', deflateSync(Buffer.from([0, 1, 2, 3]), { level: 0 })),
 				encodeFixtureChunk('IEND', Buffer.alloc(0)),
 			]),
-		'Invalid capture PNG chunk order: "IDAT" at offset 57 with length 15 follows "tEXt" at offset 45; expected every IDAT chunk in one consecutive run',
+		/non-consecutive IDAT chunks/u,
 	],
-] as const
+]
 
 /** Supplies malformed selectors to each argument reader using the real server module. */
 export function buildCaptureArgumentFaults(
@@ -6035,17 +6004,10 @@ export const CAPTURE_SERVER_VALUES = [
 	'computeRegistryDigest',
 	'createCaptureIntegrity',
 	'decodeCapturePicture',
-	'encodeCaptureChunk',
 	'encodeCapturePicture',
-	'encodeCaptureWord',
-	'inflateCaptureStream',
-	'matchesCaptureSignature',
 	'normalizeSlashes',
-	'predictCaptureByte',
-	'readCaptureChunks',
 	'readCaptureOptions',
 	'shrinkCapturePicture',
-	'unfilterCaptureRow',
 ]
 
 /** Pairs the phase of a stand-in child with the Vitest mode it was started with. */

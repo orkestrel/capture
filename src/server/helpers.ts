@@ -1,4 +1,5 @@
 import type { ParseArgsOptionsConfig } from 'node:util'
+import type { RasterLayer } from '@orkestrel/image'
 import type {
 	ProgressDisplayMode,
 	ProgressEvent,
@@ -62,10 +63,6 @@ import type {
 import { createHash, randomUUID } from 'node:crypto'
 import {
 	existsSync,
-	closeSync,
-	fstatSync,
-	openSync,
-	readSync,
 	globSync,
 	lstatSync,
 	mkdirSync,
@@ -80,13 +77,11 @@ import {
 import { dirname, isAbsolute, matchesGlob, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { crc32, deflateSync, inflateSync } from 'node:zlib'
 import {
 	arrayOf,
 	attempt,
 	isArray,
 	isCodedError,
-	isError,
 	isFunction,
 	isRecord,
 	isSafeInteger,
@@ -94,6 +89,12 @@ import {
 	parseJSON,
 	preview,
 } from '@orkestrel/contract'
+import { composeRasters, cropRaster, isImageError, shrinkRaster } from '@orkestrel/image'
+import {
+	createNativePNGDecoder,
+	createNativePNGEncoder,
+	readImageFile,
+} from '@orkestrel/image/server'
 import { inspectProcess } from '@orkestrel/process/server'
 import {
 	computeProgress,
@@ -113,7 +114,6 @@ import {
 	CAPTURE_LOOKUPS_FILE,
 	CAPTURE_MANIFEST_FILE,
 	CAPTURE_OWNER_PREFIX,
-	CAPTURE_PNG_SIGNATURE,
 	CAPTURE_REGISTRY_FILE,
 	CAPTURE_REQUEST_PREFIX,
 	CAPTURE_VERSION,
@@ -1153,194 +1153,6 @@ export function buildCaptureRegistry(inputs: readonly CaptureReceiptInput[]): Ca
 }
 
 /**
- * Checks whether bytes open with the eight-byte PNG signature.
- *
- * @param bytes - The leading bytes of a file
- * @returns True if the first eight bytes equal the signature; false otherwise
- *
- * @example
- * ```ts
- * matchesCaptureSignature(Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10])) // true
- * ```
- */
-export function matchesCaptureSignature(bytes: Uint8Array): boolean {
-	return Buffer.from(CAPTURE_PNG_SIGNATURE).equals(bytes.subarray(0, CAPTURE_PNG_SIGNATURE.length))
-}
-
-/**
- * Computes the PNG Paeth predictor used by both image readers.
- *
- * @param left - The reconstructed left byte
- * @param up - The reconstructed byte above
- * @param corner - The reconstructed upper-left byte
- * @returns The closest neighbor to the linear estimate
- *
- * @example
- * ```ts
- * predictCaptureByte(10, 20, 10) // 20
- * ```
- */
-export function predictCaptureByte(left: number, up: number, corner: number): number {
-	const estimate = left + up - corner
-	const west = Math.abs(estimate - left)
-	const north = Math.abs(estimate - up)
-	const diagonal = Math.abs(estimate - corner)
-	return west <= north && west <= diagonal ? left : north <= diagonal ? up : corner
-}
-
-/**
- * Reads PNG compressed-data chunks while refusing truncated or corrupt image bytes.
- *
- * @param bytes - The complete PNG
- * @param offset - The next chunk header. Default: 8.
- * @returns Ordered compressed-data chunks
- * @throws Thrown for bytes over the file budget; a truncated chunk, which a file with no closing
- * chunk also meets; a bad checksum; a closing chunk that is not empty and last; an IHDR chunk
- * anywhere but offset 8; a critical chunk other than IHDR, PLTE, IDAT, and IEND; or IDAT chunks
- * that are not consecutive.
- *
- * @example
- * ```ts
- * readCaptureChunks(encodeCapturePicture(picture)).length // 1
- * ```
- */
-export function readCaptureChunks(bytes: Buffer, offset = 8): readonly Buffer[] {
-	requireCaptureImageSize(bytes.length)
-	const positions = scanCaptureChunks(bytes, offset, Infinity)
-	// Each type is read once as a big-endian word; a refusal alone renders it as text.
-	const types = positions.map((position) => bytes.readUInt32BE(position + 4))
-	const header = Buffer.from('IHDR', 'latin1').readUInt32BE(0)
-	const palette = Buffer.from('PLTE', 'latin1').readUInt32BE(0)
-	const data = Buffer.from('IDAT', 'latin1').readUInt32BE(0)
-	const end = Buffer.from('IEND', 'latin1').readUInt32BE(0)
-	const last = positions.at(-1)
-	// The walk ends at the closing chunk or refuses, so this guard narrows `last` and never throws.
-	if (last === undefined || types.at(-1) !== end)
-		throw new CaptureError(
-			`Missing capture PNG closing chunk: ${last === undefined ? `no chunk follows offset ${preview(offset)}` : `the last chunk is ${preview(bytes.toString('latin1', last + 4, last + 8))} at offset ${String(last)}`}; expected an empty IEND chunk that ends the file`,
-			{ code: 'EVIDENCE' },
-		)
-	const first = types.indexOf(data)
-	const final = types.lastIndexOf(data)
-	const placed = positions.find((position, index) => types[index] === header && position !== 8)
-	if (placed !== undefined)
-		throw new CaptureError(
-			`Invalid capture PNG chunk order: ${describeCaptureChunk(bytes, placed)}; expected one IHDR chunk, at offset 8`,
-			{ code: 'EVIDENCE' },
-		)
-	// Bit 5 of a type's first byte is clear for a critical chunk.
-	const unknown = positions.find(
-		(position, index) =>
-			((bytes[position + 4] ?? 0) & 32) === 0 &&
-			![header, palette, data, end].includes(types[index] ?? 0),
-	)
-	if (unknown !== undefined)
-		throw new CaptureError(
-			`Unsupported capture PNG chunk: critical ${describeCaptureChunk(bytes, unknown)}; expected a critical chunk to be IHDR, PLTE, IDAT, or IEND`,
-			{ code: 'EVIDENCE' },
-		)
-	const gap = types.findIndex((type, index) => index > first && index < final && type !== data)
-	const resume = gap === -1 ? -1 : types.indexOf(data, gap)
-	const resumed = positions[resume]
-	const before = positions[resume - 1]
-	if (resumed !== undefined && before !== undefined)
-		throw new CaptureError(
-			`Invalid capture PNG chunk order: ${describeCaptureChunk(bytes, resumed)} follows ${preview(bytes.toString('latin1', before + 4, before + 8))} at offset ${String(before)}; expected every IDAT chunk in one consecutive run`,
-			{ code: 'EVIDENCE' },
-		)
-	return positions.flatMap((position, index) => {
-		const length = bytes.readUInt32BE(position)
-		return types[index] === data && length > 0
-			? [bytes.subarray(position + 8, position + 8 + length)]
-			: []
-	})
-}
-
-/**
- * Walks a PNG's checked chunks from one header and returns each header's offset, up to the closing chunk.
- *
- * @remarks
- * The walk reads at most `count` chunks, and never more than the bytes can hold, so an infinite or
- * very large count ends at the closing chunk or at a refusal. Each level halves the count, so the
- * call depth grows with the logarithm of the chunks the bytes can hold.
- *
- * @param bytes - The complete PNG
- * @param position - The offset of the first chunk header to read
- * @param count - The most chunks to read
- * @returns The offset of each chunk header read, in order
- * @throws Thrown for a truncated chunk, a bad checksum, or a closing chunk that is not empty and last.
- *
- * @example
- * ```ts
- * scanCaptureChunks(encodeCapturePicture({ width: 1, height: 1, pixels: Uint8Array.from([1, 2, 3]) }), 8, Infinity) // [8, 33, 57]
- * ```
- */
-export function scanCaptureChunks(
-	bytes: Buffer,
-	position: number,
-	count: number,
-): readonly number[] {
-	// A chunk spans at least 12 bytes, so the bytes hold fewer chunks than this.
-	const limit = Math.min(count, Math.floor(bytes.length / 12) + 1)
-	if (limit >= 2) {
-		const half = Math.ceil(limit / 2)
-		const head = scanCaptureChunks(bytes, position, half)
-		const last = head.at(-1)
-		if (last === undefined || bytes.toString('latin1', last + 4, last + 8) === 'IEND') return head
-		return [
-			...head,
-			...scanCaptureChunks(bytes, last + 12 + bytes.readUInt32BE(last), limit - half),
-		]
-	}
-	if (!(limit >= 1)) return []
-	if (!isSafeInteger(position) || position < 8 || position + 12 > bytes.length)
-		throw new CaptureError(
-			`Truncated capture PNG: no 12-byte chunk frame fits at offset ${preview(position)} in ${String(bytes.length)} bytes; expected a whole offset from 8 with 12 bytes after it`,
-			{ code: 'EVIDENCE' },
-		)
-	const end = position + 12 + bytes.readUInt32BE(position)
-	if (end > bytes.length)
-		throw new CaptureError(
-			`Truncated capture PNG chunk: ${describeCaptureChunk(bytes, position)} ends at byte ${String(end)}; expected it to end within the file's ${String(bytes.length)} bytes`,
-			{ code: 'EVIDENCE' },
-		)
-	const stored = bytes.readUInt32BE(end - 4)
-	const computed = crc32(bytes.subarray(position + 4, end - 4)) >>> 0
-	if (computed !== stored)
-		throw new CaptureError(
-			`Capture PNG checksum differs: ${describeCaptureChunk(bytes, position)} stores ${stored.toString(16).padStart(8, '0')}; expected ${computed.toString(16).padStart(8, '0')}`,
-			{ code: 'EVIDENCE' },
-		)
-	if (
-		bytes.toString('latin1', position + 4, position + 8) === 'IEND' &&
-		(end !== position + 12 || end !== bytes.length)
-	)
-		throw new CaptureError(
-			`Invalid capture PNG closing chunk: ${describeCaptureChunk(bytes, position)} ends at byte ${String(end)} of ${String(bytes.length)}; expected an empty IEND chunk that ends the file`,
-			{ code: 'EVIDENCE' },
-		)
-	return [position]
-}
-
-/**
- * Describes the PNG chunk whose header sits at an offset by its type, offset, and length.
- *
- * @remarks The type is untrusted file bytes, so it is JSON-encoded and length-capped.
- *
- * @param bytes - The complete PNG
- * @param position - The offset of the chunk header, with its 8 header bytes inside `bytes`
- * @returns The chunk's description for a refusal
- *
- * @example
- * ```ts
- * describeCaptureChunk(encodeCapturePicture(picture), 8) // '"IHDR" at offset 8 with length 13'
- * ```
- */
-export function describeCaptureChunk(bytes: Buffer, position: number): string {
-	return `${preview(bytes.toString('latin1', position + 4, position + 8))} at offset ${String(position)} with length ${String(bytes.readUInt32BE(position))}`
-}
-
-/**
  * Reads an image only after its opened file's size is inside the compressed-byte budget.
  * @throws Thrown when the file is oversized, unreadable, or changes size during the read.
  * @example
@@ -1349,21 +1161,19 @@ export function describeCaptureChunk(bytes: Buffer, position: number): string {
  * ```
  */
 export function readCaptureImage(file: string): Buffer {
-	const descriptor = openSync(file, 'r')
 	try {
-		const size = fstatSync(descriptor).size
-		requireCaptureImageSize(size)
-		const bytes = Buffer.alloc(size)
-		if (
-			readSync(descriptor, bytes, 0, size, 0) !== size ||
-			readSync(descriptor, Buffer.alloc(1), 0, 1, size) !== 0
-		)
-			throw new CaptureError('Capture PNG read is incomplete or its size changed', {
-				code: 'EVIDENCE',
-			})
-		return bytes
-	} finally {
-		closeSync(descriptor)
+		const bytes = readImageFile(file, { limits: CAPTURE_PNG_LIMITS })
+		return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+	} catch (error) {
+		if (isImageError(error)) {
+			if (error.code === 'LIMIT')
+				throw new CaptureError(
+					`Capture PNG size is outside the file budget: ${preview(error.context?.size)} bytes; expected a whole number of bytes from 0 to ${String(CAPTURE_PNG_LIMITS.bytes)}`,
+					{ code: 'EVIDENCE', cause: error },
+				)
+			throw new CaptureError(error.message, { code: 'EVIDENCE', cause: error })
+		}
+		throw error
 	}
 }
 
@@ -1380,82 +1190,6 @@ export function requireCaptureImageSize(size: number): void {
 			`Capture PNG size is outside the file budget: ${preview(size)} bytes; expected a whole number of bytes from 0 to ${String(CAPTURE_PNG_LIMITS.bytes)}`,
 			{ code: 'EVIDENCE' },
 		)
-}
-
-/**
- * Reconstructs one filtered PNG scanline from its filter byte and the row above.
- *
- * @param filter - The scanline's filter type, from 0 through 4
- * @param line - The filtered bytes of the row, without the filter byte
- * @param above - The reconstructed row above, or `undefined` for the first row
- * @param channels - The number of bytes in one pixel
- * @returns The reconstructed row
- *
- * @example
- * ```ts
- * unfilterCaptureRow(1, Uint8Array.from([1, 1, 1, 1]), undefined, 1) // Uint8Array [1, 2, 3, 4]
- * ```
- */
-export function unfilterCaptureRow(
-	filter: number,
-	line: Uint8Array,
-	above: Uint8Array | undefined,
-	channels: number,
-): Uint8Array {
-	// Each byte reads reconstructed bytes before it, so the row is written once per index, in order.
-	// The filter is chosen once per row; any other filter value predicts 0 and copies the line.
-	const bytes = new Uint8Array(line.length)
-	if (filter === 1)
-		for (const index of line.keys())
-			bytes[index] =
-				((line[index] ?? 0) + (index >= channels ? (bytes[index - channels] ?? 0) : 0)) & 255
-	else if (filter === 2)
-		for (const index of line.keys())
-			bytes[index] = ((line[index] ?? 0) + (above?.[index] ?? 0)) & 255
-	else if (filter === 3)
-		for (const index of line.keys())
-			bytes[index] =
-				((line[index] ?? 0) +
-					(((index >= channels ? (bytes[index - channels] ?? 0) : 0) + (above?.[index] ?? 0)) >>
-						1)) &
-				255
-	else if (filter === 4)
-		for (const index of line.keys())
-			bytes[index] =
-				((line[index] ?? 0) +
-					predictCaptureByte(
-						index >= channels ? (bytes[index - channels] ?? 0) : 0,
-						above?.[index] ?? 0,
-						index >= channels ? (above?.[index - channels] ?? 0) : 0,
-					)) &
-				255
-	else bytes.set(line)
-	return bytes
-}
-
-/**
- * Inflates a PNG's compressed stream, refusing one that is corrupt or longer than declared.
- *
- * @param data - The concatenated data-chunk payloads
- * @param length - The inflated length the header's dimensions declare, a whole number from 1 to
- * `Number.MAX_SAFE_INTEGER`; any other value gives an unspecified result that might throw
- * @returns The inflated scanlines
- * @throws Thrown when the stream is not valid deflate data or inflates past `length`.
- *
- * @example
- * ```ts
- * inflateCaptureStream(deflateSync(Buffer.from([1, 2, 3])), 3) // Buffer <01 02 03>
- * ```
- */
-export function inflateCaptureStream(data: Buffer, length: number): Buffer {
-	try {
-		return inflateSync(data, { maxOutputLength: length })
-	} catch (error) {
-		throw new CaptureError(
-			`Capture PNG stream is corrupt or longer than declared: ${preview(isError(error) ? error.message : error)} in ${String(data.length)} compressed bytes; expected a zlib stream that inflates to at most ${preview(length)} bytes`,
-			{ code: 'EVIDENCE', cause: error },
-		)
-	}
 }
 
 /**
@@ -1477,135 +1211,42 @@ export function inflateCaptureStream(data: Buffer, length: number): Buffer {
  */
 export function decodeCapturePicture(bytes: Buffer): CapturePicture {
 	requireCaptureImageSize(bytes.length)
-	if (
-		bytes.length < 33 ||
-		!matchesCaptureSignature(bytes) ||
-		bytes.toString('latin1', 12, 16) !== 'IHDR' ||
-		bytes.readUInt32BE(8) !== 13
-	)
-		throw new CaptureError(
-			`Invalid capture PNG header: ${
-				bytes.length < 33
-					? `the file is ${String(bytes.length)} bytes`
-					: !matchesCaptureSignature(bytes)
-						? `the signature is ${bytes.toString('hex', 0, 8)}`
-						: `the first chunk is ${preview(bytes.toString('latin1', 12, 16))} with length ${String(bytes.readUInt32BE(8))}`
-			}; expected at least 33 bytes that open with the signature ${Buffer.from(CAPTURE_PNG_SIGNATURE).toString('hex')} and an IHDR chunk with length 13`,
-			{ code: 'EVIDENCE' },
-		)
-	// The header's checksum is checked before any of its fields is judged.
-	scanCaptureChunks(bytes, 8, 1)
-	const width = bytes.readUInt32BE(16)
-	const height = bytes.readUInt32BE(20)
-	const channels =
-		bytes[25] === 6 ? 4 : bytes[25] === 2 ? 3 : bytes[25] === 4 ? 2 : bytes[25] === 0 ? 1 : 0
-	const gray = bytes[25] === 0 || bytes[25] === 4
-	if (channels === 0 || bytes[24] !== 8 || bytes[26] !== 0 || bytes[27] !== 0 || bytes[28] !== 0)
-		throw new CaptureError(
-			`Unsupported capture PNG encoding: bit depth ${String(bytes[24])}, colour type ${String(bytes[25])}, compression ${String(bytes[26])}, filter ${String(bytes[27])}, interlace ${String(bytes[28])}; expected bit depth 8, colour type 0, 2, 4, or 6, compression 0, filter 0, and interlace 0`,
-			{ code: 'EVIDENCE' },
-		)
-	const size = `${String(width)} × ${String(height)}`
-	if (width === 0 || height === 0)
-		throw new CaptureError(
-			`Invalid capture PNG dimensions: ${size}; expected a width and a height of at least 1`,
-			{ code: 'EVIDENCE' },
-		)
-	const stride = width * channels
-	const length = (stride + 1) * height
-	if (!isSafeInteger(length))
-		throw new CaptureError(
-			`Invalid capture PNG dimensions: ${size} at ${String(channels)} bytes per pixel; expected scanlines of at most ${String(Number.MAX_SAFE_INTEGER)} bytes in all`,
-			{ code: 'EVIDENCE' },
-		)
-	if (width * height > CAPTURE_PNG_LIMITS.pixels)
-		throw new CaptureError(
-			`Capture PNG exceeds the pixel budget: ${size} is ${String(width * height)} pixels; expected at most ${String(CAPTURE_PNG_LIMITS.pixels)} pixels`,
-			{ code: 'EVIDENCE' },
-		)
-	if (width > CAPTURE_PNG_LIMITS.side || height > CAPTURE_PNG_LIMITS.side)
-		throw new CaptureError(
-			`Capture PNG exceeds the dimension budget: ${size}; expected at most ${String(CAPTURE_PNG_LIMITS.side)} pixels per side`,
-			{ code: 'EVIDENCE' },
-		)
-	const chunks = readCaptureChunks(bytes)
-	const raw = inflateCaptureStream(
-		chunks.length === 1 && chunks[0] !== undefined ? chunks[0] : Buffer.concat(chunks),
-		length,
-	)
-	if (raw.length !== length)
-		throw new CaptureError(
-			`Capture PNG scanline length differs: the stream inflates to ${String(raw.length)} bytes; expected ${String(length)} bytes for ${size} at ${String(channels)} bytes per pixel and one filter byte per row`,
-			{ code: 'EVIDENCE' },
-		)
-	// Each row is written once, in order, and an unfiltered row reads the reconstructed slice above it.
-	const rows = new Uint8Array(stride * height)
-	for (const row of new Array(height).keys()) {
-		const filter = raw[row * (stride + 1)]
-		if (filter === undefined || filter > 4)
+	try {
+		const decoder = createNativePNGDecoder(bytes, { limits: CAPTURE_PNG_LIMITS })
+		decoder.chunks()
+		const header = decoder.header()
+		if (header.depth !== 8 || header.color === 3 || header.interlaced)
 			throw new CaptureError(
-				`Unsupported capture PNG filter: type ${String(filter)} on row ${String(row)}; expected a type from 0 to 4`,
+				`Unsupported capture PNG encoding: bit depth ${String(header.depth)}, colour type ${String(header.color)}, interlace ${header.interlaced ? '1' : '0'}; expected bit depth 8, colour type 0, 2, 4, or 6, and interlace 0`,
 				{ code: 'EVIDENCE' },
 			)
-		const line = raw.subarray(row * (stride + 1) + 1, (row + 1) * (stride + 1))
-		rows.set(
-			filter === 0
-				? line
-				: unfilterCaptureRow(
-						filter,
-						line,
-						row === 0 ? undefined : rows.subarray((row - 1) * stride, row * stride),
-						channels,
-					),
-			row * stride,
-		)
-	}
-	if (channels === 3) return { width, height, pixels: rows }
-	const pixels = new Uint8Array(width * height * 3)
-	const columns = Array.from({ length: width }, (_, column) => column)
-	for (const row of new Array(height).keys()) {
-		for (const column of columns) {
-			const source = (row * width + column) * channels
-			const target = (row * width + column) * 3
-			pixels[target] = rows[source] ?? 0
-			pixels[target + 1] = rows[source + (gray ? 0 : 1)] ?? 0
-			pixels[target + 2] = rows[source + (gray ? 0 : 2)] ?? 0
+		const raster = decoder.decode()
+		return { width: raster.width, height: raster.height, pixels: raster.samples }
+	} catch (error) {
+		if (isCaptureError(error)) throw error
+		if (isImageError(error)) {
+			if (
+				error.code === 'LIMIT' &&
+				typeof error.context?.width === 'number' &&
+				typeof error.context?.height === 'number'
+			) {
+				const { width, height } = error.context
+				const size = `${String(width)} × ${String(height)}`
+				if (width * height > CAPTURE_PNG_LIMITS.pixels)
+					throw new CaptureError(
+						`Capture PNG exceeds the pixel budget: ${size} is ${String(width * height)} pixels; expected at most ${String(CAPTURE_PNG_LIMITS.pixels)} pixels`,
+						{ code: 'EVIDENCE', cause: error },
+					)
+				if (width > CAPTURE_PNG_LIMITS.side || height > CAPTURE_PNG_LIMITS.side)
+					throw new CaptureError(
+						`Capture PNG exceeds the dimension budget: ${size}; expected at most ${String(CAPTURE_PNG_LIMITS.side)} pixels per side`,
+						{ code: 'EVIDENCE', cause: error },
+					)
+			}
+			throw new CaptureError(error.message, { code: 'EVIDENCE', cause: error })
 		}
+		throw error
 	}
-	return { width, height, pixels }
-}
-
-/**
- * Encodes an unsigned 32-bit integer as four big-endian bytes.
- *
- * @param value - An integer from 0 through 4294967295
- * @returns The four bytes, most significant first
- *
- * @example
- * ```ts
- * encodeCaptureWord(258) // Buffer <00 00 01 02>
- * ```
- */
-export function encodeCaptureWord(value: number): Buffer {
-	return Buffer.from([24, 16, 8, 0].map((shift) => (value >>> shift) & 255))
-}
-
-/**
- * Encodes one checked PNG chunk for contact-sheet output.
- *
- * @param name - The four-byte chunk name
- * @param data - The chunk payload
- * @returns Header, payload, and checksum bytes
- *
- * @example
- * ```ts
- * encodeCaptureChunk('IEND', Buffer.alloc(0)).length // 12
- * ```
- */
-export function encodeCaptureChunk(name: string, data: Buffer): Buffer {
-	const header = Buffer.concat([encodeCaptureWord(data.length), Buffer.from(name, 'latin1')])
-	const tail = encodeCaptureWord(crc32(Buffer.concat([header.subarray(4), data])) >>> 0)
-	return Buffer.concat([header, data, tail])
 }
 
 /**
@@ -1631,127 +1272,18 @@ export function encodeCapturePicture(picture: CapturePicture, compressed = true)
 		picture.pixels.length !== picture.width * picture.height * 3
 	)
 		throw new CaptureError('Invalid capture picture dimensions', { code: 'EVIDENCE' })
-	const stride = picture.width * 3
-	const raw = Buffer.concat(
-		Array.from({ length: picture.height }, (_, row) =>
-			Buffer.concat([Buffer.from([0]), picture.pixels.subarray(row * stride, (row + 1) * stride)]),
-		),
-	)
-	return Buffer.concat([
-		Buffer.from(CAPTURE_PNG_SIGNATURE),
-		encodeCaptureChunk(
-			'IHDR',
-			Buffer.concat([
-				encodeCaptureWord(picture.width),
-				encodeCaptureWord(picture.height),
-				Buffer.from([8, 2, 0, 0, 0]),
-			]),
-		),
-		encodeCaptureChunk('IDAT', deflateSync(raw, { level: compressed ? 6 : 0 })),
-		encodeCaptureChunk('IEND', Buffer.alloc(0)),
-	])
-}
-
-/**
- * Sums a run of samples three bytes apart, one channel of consecutive RGB pixels.
- *
- * @remarks
- * The caller bounds the run: the call reads one sample per column, inside the bytes or not, so a
- * count that is not above 0 sums nothing and a fractional count reads its ceiling. Each sample reads
- * `pixels[index] ?? 0` at the index the call computes, so an index outside the bytes, a fractional
- * index, or a `NaN` index reads 0. For whole-number arguments, the sum equals the direct sum of
- * those samples where every number the call computes from its arguments is a safe integer, each
- * sample index among them.
- *
- * @param pixels - The source RGB bytes
- * @param start - The index of the first sample
- * @param columns - The number of samples to sum
- * @returns The sum, reading an index outside the bytes or a fractional index as 0
- * @throws Thrown as an `EVIDENCE` capture error when `columns` is `Infinity`.
- *
- * @example
- * ```ts
- * sumCaptureRow(Uint8Array.from([1, 0, 0, 2, 0, 0, 3]), 0, 3) // 6
- * ```
- */
-export function sumCaptureRow(pixels: Uint8Array, start: number, columns: number): number {
-	// Halving keeps the recursion depth logarithmic in the run; a leaf reads up to eight samples.
-	if (columns > 8) {
-		if (columns === Infinity)
-			throw new CaptureError('Capture sum columns must be a finite sample count, not Infinity', {
-				code: 'EVIDENCE',
-			})
-		const half = Math.ceil(columns / 2)
-		return (
-			sumCaptureRow(pixels, start, half) + sumCaptureRow(pixels, start + half * 3, columns - half)
+	try {
+		const encoder = createNativePNGEncoder(
+			{ width: picture.width, height: picture.height, samples: picture.pixels },
+			{ filter: 0 },
 		)
+		const encoded = compressed ? encoder.encode() : encoder.stored()
+		return Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength)
+	} catch (error) {
+		if (isImageError(error))
+			throw new CaptureError(error.message, { code: 'EVIDENCE', cause: error })
+		throw error
 	}
-	return (
-		(columns > 0 ? (pixels[start] ?? 0) : 0) +
-		(columns > 1 ? (pixels[start + 3] ?? 0) : 0) +
-		(columns > 2 ? (pixels[start + 6] ?? 0) : 0) +
-		(columns > 3 ? (pixels[start + 9] ?? 0) : 0) +
-		(columns > 4 ? (pixels[start + 12] ?? 0) : 0) +
-		(columns > 5 ? (pixels[start + 15] ?? 0) : 0) +
-		(columns > 6 ? (pixels[start + 18] ?? 0) : 0) +
-		(columns > 7 ? (pixels[start + 21] ?? 0) : 0)
-	)
-}
-
-/**
- * Sums one channel of a picture over a block of source rows.
- *
- * @remarks
- * Source row `top + row` starts its block at `(top + row) * picture.width * 3 + left`, and each row
- * contributes `columns` samples through `sumCaptureRow`. The caller bounds the block: the call reads
- * `rows × columns` samples, inside the bytes or not, so a row count that is not above 0 sums nothing
- * and a fractional row count reads its ceiling. For whole-number arguments, the sum equals the
- * direct sum of those samples where every number the call computes from its arguments is a safe
- * integer, each row number, each intermediate sum and product of a row start, and each sample index
- * among them.
- *
- * @param picture - The source RGB picture
- * @param top - The block's first source row
- * @param left - The byte offset of the block's first sample inside a row, its channel included
- * @param row - The first row to sum, counted from `top`
- * @param rows - The number of rows to sum
- * @param columns - The number of samples to sum in each row
- * @returns The block's sum
- * @throws Thrown as an `EVIDENCE` capture error when `rows` is `Infinity`, or when `columns` is
- * `Infinity` and the block reads a row.
- *
- * @example
- * ```ts
- * sumCaptureBlock({ width: 2, height: 2, pixels: Uint8Array.from([1, 0, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0]) }, 0, 0, 0, 2, 2) // 10
- * ```
- */
-export function sumCaptureBlock(
-	picture: CapturePicture,
-	top: number,
-	left: number,
-	row: number,
-	rows: number,
-	columns: number,
-): number {
-	if (rows > 2) {
-		if (rows === Infinity)
-			throw new CaptureError('Capture sum rows must be a finite row count, not Infinity', {
-				code: 'EVIDENCE',
-			})
-		const half = Math.ceil(rows / 2)
-		return (
-			sumCaptureBlock(picture, top, left, row, half, columns) +
-			sumCaptureBlock(picture, top, left, row + half, rows - half, columns)
-		)
-	}
-	return (
-		(rows > 0
-			? sumCaptureRow(picture.pixels, (top + row) * picture.width * 3 + left, columns)
-			: 0) +
-		(rows > 1
-			? sumCaptureRow(picture.pixels, (top + (row + 1)) * picture.width * 3 + left, columns)
-			: 0)
-	)
 }
 
 /**
@@ -1774,40 +1306,21 @@ export function shrinkCapturePicture(
 	factor: number,
 	limit: number,
 ): CapturePicture {
-	const width = Math.max(1, Math.ceil(picture.width / factor))
-	const height = Math.min(Math.max(1, Math.ceil(picture.height / factor)), limit)
-	// A block reaches at most this many rows and columns; `Array.from` applies the array-length rule.
-	const reach = Array.from({
-		length: Math.ceil(Math.min(factor, Math.max(picture.width, picture.height))),
-	}).length
-	// A clipped height can be fractional or negative, so the length follows the array-length rule.
-	const pixels = new Uint8Array(
-		Math.min(Math.max(Math.trunc(width * height * 3) || 0, 0), Number.MAX_SAFE_INTEGER),
-	)
-	const offsets = Array.from({ length: Math.min(width * 3, pixels.length) }, (_, offset) => offset)
-	// Each output row is written once per byte, in order; a partial last row stops at the length.
-	const lines = pixels.length === 0 ? 0 : Math.ceil(pixels.length / (width * 3))
-	for (const y of new Array(lines).keys()) {
-		const rows = Math.min(factor, picture.height - y * factor)
-		for (const offset of offsets) {
-			const index = y * width * 3 + offset
-			if (index >= pixels.length) break
-			const x = Math.floor(offset / 3)
-			const columns = Math.min(factor, picture.width - x * factor)
-			pixels[index] = Math.round(
-				sumCaptureBlock(
-					picture,
-					y * factor,
-					x * Math.ceil(factor) * 3 + (offset % 3),
-					0,
-					rows > 0 ? Math.min(reach, Math.ceil(rows)) : 0,
-					columns > 0 ? Math.min(reach, Math.ceil(columns)) : 0,
-				) /
-					(rows * columns),
-			)
-		}
+	if (!isSafeInteger(limit) || limit <= 0)
+		throw new CaptureError('Invalid capture shrink limit', { code: 'EVIDENCE' })
+	try {
+		const raster = { width: picture.width, height: picture.height, samples: picture.pixels }
+		const source =
+			isSafeInteger(factor) && factor > 0 && Math.ceil(picture.height / factor) > limit
+				? cropRaster(raster, { x: 0, y: 0, width: picture.width, height: limit * factor })
+				: raster
+		const shrunk = shrinkRaster(source, factor)
+		return { width: shrunk.width, height: shrunk.height, pixels: shrunk.samples }
+	} catch (error) {
+		if (isImageError(error))
+			throw new CaptureError(error.message, { code: 'EVIDENCE', cause: error })
+		throw error
 	}
-	return { width, height, pixels }
 }
 
 /**
@@ -1860,46 +1373,41 @@ export function composeCapturePictures(
 			}; expected whole numbers from 0 to ${String(side)} for every width, height, and gap, and a composite of at most ${String(side)} per side and ${String(budget)} pixels`,
 			{ code: 'EVIDENCE' },
 		)
-	// Each picture's span runs from the end before it to its own: the picture's row, then gray gap.
+	if (width === 0 || height === 0) return { width, height, pixels: new Uint8Array(0) }
 	const ends: number[] = []
 	for (const picture of pictures)
 		ends.push((ends.at(-1) ?? 0) + (vertical ? picture.height : picture.width) + gap)
-	// An empty span writes nothing, so dropping it bounds the row loop by the composite's width.
-	const spans = pictures
-		.map((picture, position) => ({
-			picture,
-			start: ends[position - 1] ?? 0,
-			end: Math.min(ends[position] ?? 0, vertical ? height : width),
-		}))
-		.filter((span) => span.end > span.start)
-	// Spans are written once each, in index order.
-	const pixels = new Uint8Array(width * height * 3)
-	if (vertical) {
-		for (const { picture, start, end } of spans) {
-			for (const row of new Array(Math.max(0, end - start)).keys()) {
-				const copied = row < picture.height ? picture.width : 0
-				const target = (start + row) * width * 3
-				pixels.set(
-					picture.pixels.subarray(row * picture.width * 3, (row * picture.width + copied) * 3),
-					target,
-				)
-				pixels.fill(128, target + copied * 3, target + width * 3)
-			}
-		}
-		return { width, height, pixels }
+	const layers: RasterLayer[] = []
+	for (const [position, picture] of pictures.entries()) {
+		const pictureWidth = picture.width
+		const pictureHeight = picture.height
+		if (pictureWidth === 0 || pictureHeight === 0) continue
+		const expected = pictureWidth * pictureHeight * 3
+		const raw = picture.pixels
+		const padded = raw.length < expected ? new Uint8Array(expected) : undefined
+		if (padded !== undefined) padded.set(raw)
+		const samples = padded ?? (raw.length > expected ? raw.subarray(0, expected) : raw)
+		const offset = ends[position - 1] ?? 0
+		layers.push({
+			raster: { width: pictureWidth, height: pictureHeight, samples },
+			x: vertical ? 0 : offset,
+			y: vertical ? offset : 0,
+		})
 	}
-	for (const row of new Array(height).keys()) {
-		for (const { picture, start, end } of spans) {
-			const copied = row < picture.height ? Math.min(picture.width, end - start) : 0
-			const target = (row * width + start) * 3
-			pixels.set(
-				picture.pixels.subarray(row * picture.width * 3, (row * picture.width + copied) * 3),
-				target,
-			)
-			pixels.fill(128, target + copied * 3, (row * width + end) * 3)
-		}
+	try {
+		const composed = composeRasters({
+			width,
+			height,
+			layers,
+			background: [128, 128, 128],
+			limits: CAPTURE_PNG_LIMITS,
+		})
+		return { width: composed.width, height: composed.height, pixels: composed.samples }
+	} catch (error) {
+		if (isImageError(error))
+			throw new CaptureError(error.message, { code: 'EVIDENCE', cause: error })
+		throw error
 	}
-	return { width, height, pixels }
 }
 
 /**

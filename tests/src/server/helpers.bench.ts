@@ -1,18 +1,16 @@
 import type { CapturePicture } from '@src/server'
 import { createHash } from 'node:crypto'
 import { deflateSync } from 'node:zlib'
-import { CAPTURE_PNG_SIGNATURE } from '@src/core'
+import { PNG_SIGNATURE, predictPNGPaeth } from '@orkestrel/image'
+import { buildNativePNGChunk } from '@orkestrel/image/server'
 import {
 	CAPTURE_SHEET,
 	composeCapturePictures,
 	decodeCapturePicture,
-	encodeCaptureChunk,
-	encodeCaptureWord,
-	predictCaptureByte,
 	shrinkCapturePicture,
 } from '@src/server'
 import { expect, it } from 'vitest'
-import { createThumbnailPicture } from '../../setupServer.js'
+import { createThumbnailPicture, encodeFixtureWord } from '../../setupServer.js'
 
 // The pixel-loop cost the preflight and the sheets pay, read as the p50 latency of decode, shrink,
 // and compose. A viewport frame carries veneer's widest viewport, a narrow frame its 390 × 844
@@ -49,21 +47,19 @@ it.for([
 			const up = row > 0 ? (source.pixels[index - stride] ?? 0) : 0
 			const corner = row > 0 && index % stride >= 3 ? (source.pixels[index - stride - 3] ?? 0) : 0
 			const filter = filters[row]
-			return (
-				value - (filter === 1 ? left : filter === 2 ? up : predictCaptureByte(left, up, corner))
-			)
+			return value - (filter === 1 ? left : filter === 2 ? up : predictPNGPaeth(left, up, corner))
 		})
 		const png = Buffer.concat([
-			Buffer.from(CAPTURE_PNG_SIGNATURE),
-			encodeCaptureChunk(
+			Buffer.from(PNG_SIGNATURE),
+			buildNativePNGChunk(
 				'IHDR',
 				Buffer.concat([
-					encodeCaptureWord(width),
-					encodeCaptureWord(height),
+					encodeFixtureWord(width),
+					encodeFixtureWord(height),
 					Buffer.from([8, 2, 0, 0, 0]),
 				]),
 			),
-			encodeCaptureChunk(
+			buildNativePNGChunk(
 				'IDAT',
 				deflateSync(
 					Buffer.concat(
@@ -76,7 +72,7 @@ it.for([
 					),
 				),
 			),
-			encodeCaptureChunk('IEND', Buffer.alloc(0)),
+			buildNativePNGChunk('IEND', Buffer.alloc(0)),
 		])
 		const decoded = decodeCapturePicture(png)
 		expect(Buffer.compare(decoded.pixels, source.pixels)).toBe(0)

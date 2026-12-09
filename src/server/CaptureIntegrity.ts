@@ -44,6 +44,7 @@ import {
 } from 'node:fs'
 import { dirname, isAbsolute, matchesGlob, relative, resolve, sep } from 'node:path'
 import { isRecord, parseJSON } from '@orkestrel/contract'
+import { matchesPNG } from '@orkestrel/image'
 import { executeSync } from '@orkestrel/process/server'
 import {
 	CAPTURE_VERSION,
@@ -83,7 +84,6 @@ import {
 	readCaptureManifest,
 	computeCaptureHash,
 	computeRegistryDigest,
-	matchesCaptureSignature,
 	normalizeSlashes,
 	readCaptureLookups,
 	readCaptureInputs,
@@ -1052,7 +1052,7 @@ export class CaptureIntegrity implements CaptureIntegrityInterface {
 			(previous !== undefined && matchesCaptureFile(previous, current))
 		)
 			throw new CaptureError(`Missing or stale execution output: ${file}`, { code: 'STAGE' })
-		if (image && !matchesCaptureSignature(readCaptureImage(this.#path(file))))
+		if (image && !matchesPNG(readCaptureImage(this.#path(file))))
 			throw new CaptureError(`Capture output is not a PNG: ${file}`, { code: 'EVIDENCE' })
 		return current
 	}

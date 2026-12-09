@@ -82,16 +82,6 @@ export const CAPTURE_REQUEST_PREFIX = 'selection'
 export const CAPTURE_VERSION = 2
 
 /**
- * Holds the eight bytes every PNG file opens with.
- *
- * @example
- * ```ts
- * CAPTURE_PNG_SIGNATURE.map((byte) => byte.toString(16)).join('') // '89504e470d0a1a0a'
- * ```
- */
-export const CAPTURE_PNG_SIGNATURE = Object.freeze([137, 80, 78, 71, 13, 10, 26, 10] as const)
-
-/**
  * Names the default accepted complete-run registry file inside a portfolio directory.
  *
  * @example

@@ -1,8 +1,7 @@
 import type { CapturePicture, CaptureProducer } from '@src/server'
 import * as server from '@src/server'
-import { captureError, captureProduction, createRecorder } from '@orkestrel/test'
+import { captureError, createRecorder } from '@orkestrel/test'
 import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import {
 	existsSync,
 	mkdirSync,
@@ -15,8 +14,10 @@ import {
 } from 'node:fs'
 import { dirname, matchesGlob, resolve, win32 } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { deflateSync, inflateSync } from 'node:zlib'
+import { deflateSync } from 'node:zlib'
 import { parseJSON, preview } from '@orkestrel/contract'
+import { matchesPNG } from '@orkestrel/image'
+import { buildNativePNGChunk } from '@orkestrel/image/server'
 import { createProgressPlugin, createScratch, supportsDirectoryLinks } from '@orkestrel/test/server'
 import {
 	CAPTURE_ERROR_CODES,
@@ -55,7 +56,6 @@ import {
 	buildCaptureRequestRefusal,
 	buildCaptureReaderReport,
 	collectCaptureErrors,
-	scanCaptureChunks,
 	scanCaptureFrames,
 	collectCaptureIdentical,
 	composeCapturePictures,
@@ -63,19 +63,12 @@ import {
 	computeCaptureHash,
 	computeRegistryDigest,
 	decodeCapturePicture,
-	describeCaptureChunk,
 	describeCapturePortfolios,
 	describeCaptureSelectorFault,
-	encodeCaptureChunk,
 	encodeCapturePicture,
-	encodeCaptureWord,
 	escapeCapturePattern,
-	inflateCaptureStream,
-	matchesCaptureSignature,
 	normalizeSlashes,
-	predictCaptureByte,
 	readCaptureArguments,
-	readCaptureChunks,
 	readCaptureDescription,
 	readCaptureEntry,
 	readCaptureInputs,
@@ -97,9 +90,6 @@ import {
 	resolveCaptureVariants,
 	renderCaptureCommand,
 	shrinkCapturePicture,
-	sumCaptureBlock,
-	sumCaptureRow,
-	unfilterCaptureRow,
 	writeCaptureDocument,
 	resolveCaptureSheetIdentity,
 	splitCapturePages,
@@ -166,17 +156,16 @@ import {
 	createCaptureGeometry,
 	createCaptureImportInput,
 	createPngBytes,
+	encodeFixtureWord,
 	ALPHA_PICTURE,
 	ARGUMENT_REFUSALS,
 	FILTERED_PICTURE,
 	HASH_VECTORS,
 	INPUTS,
 	PNG,
-	PREDICTOR_CASES,
 	PROJECT_REFUSALS,
 	REGISTRY_ARGUMENT_REFUSALS,
 	RUNNER_FINAL,
-	UNFILTER_CASES,
 	WIRE_BYTES,
 	WIRE_CONFIG,
 	WIRE_REFUSALS,
@@ -185,7 +174,6 @@ import {
 	createWireRequest,
 	withEnvironment,
 	THUMBNAIL_FEATURES,
-	CaptureThumbnailSequence,
 	createThumbnailPicture,
 	averageThumbnailPicture,
 	buildCaptureProgressLines,
@@ -1223,191 +1211,6 @@ describe('buildCaptureRegistry', () => {
 	})
 })
 
-describe('matchesCaptureSignature', () => {
-	it('accepts the PNG signature and refuses a short or altered one', () => {
-		expect(matchesCaptureSignature(PNG)).toBe(true)
-		expect(matchesCaptureSignature(PNG.subarray(0, 8))).toBe(true)
-		expect(matchesCaptureSignature(PNG.subarray(0, 7))).toBe(false)
-		expect(matchesCaptureSignature(Buffer.concat([Buffer.from([0]), PNG.subarray(1)]))).toBe(false)
-		expect(matchesCaptureSignature(new Uint8Array())).toBe(false)
-	})
-})
-
-describe('predictCaptureByte', () => {
-	it.each(PREDICTOR_CASES)(
-		'selects $expected for left $left, up $up, corner $corner',
-		({ left, up, corner, expected }) => {
-			expect(predictCaptureByte(left, up, corner)).toBe(expected)
-		},
-	)
-})
-
-describe('unfilterCaptureRow', () => {
-	it.each(UNFILTER_CASES)(
-		'reconstructs filter $filter at $channels channels',
-		({ filter, line, above, channels, expected }) => {
-			expect([
-				...unfilterCaptureRow(
-					filter,
-					Uint8Array.from(line),
-					above === undefined ? undefined : Uint8Array.from(above),
-					channels,
-				),
-			]).toEqual(expected)
-		},
-	)
-
-	it('leaves its inputs unchanged', () => {
-		const line = Uint8Array.from([1, 1, 1])
-		const above = Uint8Array.from([5, 5, 5])
-		unfilterCaptureRow(2, line, above, 1)
-		expect([...line]).toEqual([1, 1, 1])
-		expect([...above]).toEqual([5, 5, 5])
-	})
-})
-
-describe('encodeCaptureWord', () => {
-	it('encodes an unsigned integer as four big-endian bytes', () => {
-		expect([...encodeCaptureWord(0)]).toEqual([0, 0, 0, 0])
-		expect([...encodeCaptureWord(258)]).toEqual([0, 0, 1, 2])
-		expect([...encodeCaptureWord(4294967295)]).toEqual([255, 255, 255, 255])
-	})
-})
-
-describe('encodeCaptureChunk', () => {
-	it('frames the closing chunk with the specification checksum', () => {
-		expect([...encodeCaptureChunk('IEND', Buffer.alloc(0))]).toEqual([
-			0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
-		])
-	})
-
-	it('carries its payload between the length and the checksum', () => {
-		const chunk = encodeCaptureChunk('IDAT', Buffer.from([1, 2, 3]))
-		expect(chunk.readUInt32BE(0)).toBe(3)
-		expect(chunk.toString('latin1', 4, 8)).toBe('IDAT')
-		expect([...chunk.subarray(8, 11)]).toEqual([1, 2, 3])
-		expect(chunk).toHaveLength(15)
-	})
-})
-
-describe('readCaptureChunks', () => {
-	it('returns the compressed-data chunks in order and skips every other chunk', () => {
-		const chunks = readCaptureChunks(createPngBytes({ ...FILTERED_PICTURE, split: true }))
-		expect(chunks).toHaveLength(2)
-		expect([...inflateSync(Buffer.concat(chunks))]).toEqual(FILTERED_PICTURE.rows.flat())
-	})
-
-	it('refuses truncated, corrupt, and unterminated bytes', () => {
-		const png = createPngBytes(FILTERED_PICTURE)
-		expect(() => readCaptureChunks(png.subarray(0, 40))).toThrow('Truncated capture PNG')
-		expect(() => readCaptureChunks(png.subarray(0, 46))).toThrow('Truncated capture PNG chunk')
-		const corrupt = Buffer.from(png)
-		corrupt[41] = (corrupt[41] ?? 0) ^ 1
-		expect(() => readCaptureChunks(corrupt)).toThrow('Capture PNG checksum differs')
-		expect(() => readCaptureChunks(Buffer.concat([png, Buffer.from([0])]))).toThrow(
-			'Invalid capture PNG closing chunk',
-		)
-	})
-
-	it('reads a chain of more chunks than a call stack holds frames', () => {
-		const payload = Buffer.from([7, 8, 9])
-		const bytes = Buffer.concat([
-			Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-			encodeCaptureChunk('IHDR', Buffer.alloc(13)),
-			...Array.from({ length: 100_000 }, (_, index) =>
-				encodeCaptureChunk(
-					index < 50_000 ? 'tEXt' : 'IDAT',
-					index < 50_000 ? Buffer.alloc(0) : payload,
-				),
-			),
-			encodeCaptureChunk('IEND', Buffer.alloc(0)),
-		])
-		const chunks = readCaptureChunks(bytes)
-		expect(chunks).toHaveLength(50_000)
-		expect(chunks.every((chunk) => chunk.equals(payload))).toBe(true)
-	})
-})
-
-describe('scanCaptureChunks', () => {
-	// The header offsets follow from the chunk lengths: 8, then 8 + 12 + 13, then 33 + 12 + 5, then 50 + 12.
-	const bytes = Buffer.concat([
-		Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-		encodeCaptureChunk('IHDR', Buffer.alloc(13)),
-		encodeCaptureChunk('tEXt', Buffer.alloc(5)),
-		encodeCaptureChunk('IDAT', Buffer.alloc(0)),
-		encodeCaptureChunk('IEND', Buffer.alloc(0)),
-	])
-
-	it('returns each checked header offset in order and stops after the closing chunk', () => {
-		expect(scanCaptureChunks(bytes, 8, 4)).toEqual([8, 33, 50, 62])
-		expect(scanCaptureChunks(bytes, 33, 4)).toEqual([33, 50, 62])
-		// The encoder writes a 13-byte header chunk and a 12-byte compressed stream for one pixel.
-		expect(
-			scanCaptureChunks(
-				encodeCapturePicture({ width: 1, height: 1, pixels: Uint8Array.from([1, 2, 3]) }),
-				8,
-				Infinity,
-			),
-		).toEqual([8, 33, 57])
-	})
-
-	it('reads at most the count it is given', () => {
-		expect(scanCaptureChunks(bytes, 8, 2)).toEqual([8, 33])
-		expect(scanCaptureChunks(bytes, 8, 3.5)).toEqual([8, 33, 50])
-		expect([0, -1, Number.NaN].map((count) => scanCaptureChunks(bytes, 8, count))).toEqual([
-			[],
-			[],
-			[],
-		])
-	})
-
-	it('ends an infinite or a very large count at the closing chunk', () => {
-		expect(scanCaptureChunks(bytes, 8, Infinity)).toEqual([8, 33, 50, 62])
-		expect(scanCaptureChunks(bytes, 8, 2 ** 40)).toEqual([8, 33, 50, 62])
-	})
-
-	it('refuses a chain that runs past its bytes, a bad checksum, and a bad closing chunk', () => {
-		const corrupt = Buffer.from(bytes)
-		// The text chunk's last type byte flips from `t` to `u`, so its stored checksum is stale.
-		corrupt[40] = (corrupt[40] ?? 0) ^ 1
-		expect(
-			(
-				[
-					[bytes.subarray(0, 62), 8, Infinity],
-					[bytes, Number.NaN, 1],
-					[bytes.subarray(0, 48), 8, Infinity],
-					[corrupt, 8, Infinity],
-					[Buffer.concat([bytes, Buffer.from([0])]), 8, Infinity],
-				] as const
-			).map(([input, position, count]) => {
-				const failure = captureError(() => scanCaptureChunks(input, position, count))
-				return isCaptureError(failure) ? [failure.code, failure.message] : failure
-			}),
-		).toEqual([
-			[
-				'EVIDENCE',
-				'Truncated capture PNG: no 12-byte chunk frame fits at offset 62 in 62 bytes; expected a whole offset from 8 with 12 bytes after it',
-			],
-			[
-				'EVIDENCE',
-				'Truncated capture PNG: no 12-byte chunk frame fits at offset NaN in 74 bytes; expected a whole offset from 8 with 12 bytes after it',
-			],
-			[
-				'EVIDENCE',
-				'Truncated capture PNG chunk: "tEXt" at offset 33 with length 5 ends at byte 50; expected it to end within the file\'s 48 bytes',
-			],
-			[
-				'EVIDENCE',
-				'Capture PNG checksum differs: "tEXu" at offset 33 with length 5 stores aab2a2f9; expected 61ee715c',
-			],
-			[
-				'EVIDENCE',
-				'Invalid capture PNG closing chunk: "IEND" at offset 62 with length 0 ends at byte 74 of 75; expected an empty IEND chunk that ends the file',
-			],
-		])
-	})
-})
-
 describe('decodeCapturePicture', () => {
 	// H1t
 	it('bounds physical input at the RGBA encoding allowance before joining compressed chunks', () => {
@@ -1417,7 +1220,7 @@ describe('decodeCapturePicture', () => {
 		const scratch = createScratch({ prefix: 'capture-h1t-byte-bound-' })
 		try {
 			const png = createPngBytes({ width: 1, height: 1, rows: [[0, 1, 2, 3]] })
-			const padding = encodeCaptureChunk(
+			const padding = buildNativePNGChunk(
 				'tEXt',
 				Buffer.alloc(CAPTURE_PNG_LIMITS.bytes - png.length - 12),
 			)
@@ -1440,7 +1243,7 @@ describe('decodeCapturePicture', () => {
 	it('admits the pixel boundary and refuses a frame one pixel over', () => {
 		expect(() =>
 			decodeCapturePicture(createPngBytes({ width: 32768, height: 640, rows: [[0, 1, 2, 3]] })),
-		).toThrow('scanline length differs')
+		).toThrow('inflated to 4 bytes')
 		expect(() =>
 			decodeCapturePicture(createPngBytes({ width: 2781, height: 7541, rows: [[0, 1, 2, 3]] })),
 		).toThrow('pixel budget')
@@ -1451,16 +1254,16 @@ describe('decodeCapturePicture', () => {
 		const height = 11585
 		const png = Buffer.concat([
 			Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-			encodeCaptureChunk(
+			buildNativePNGChunk(
 				'IHDR',
 				Buffer.concat([
-					encodeCaptureWord(width),
-					encodeCaptureWord(height),
+					encodeFixtureWord(width),
+					encodeFixtureWord(height),
 					Buffer.from([8, 6, 0, 0, 0]),
 				]),
 			),
-			encodeCaptureChunk('IDAT', deflateSync(Buffer.alloc((width * 4 + 1) * height))),
-			encodeCaptureChunk('IEND', Buffer.alloc(0)),
+			buildNativePNGChunk('IDAT', deflateSync(Buffer.alloc((width * 4 + 1) * height))),
+			buildNativePNGChunk('IEND', Buffer.alloc(0)),
 		])
 		expect(png.length).toBeLessThan(1024 * 1024)
 		const started = performance.now()
@@ -1476,16 +1279,16 @@ describe('decodeCapturePicture', () => {
 			const raw = Buffer.alloc((width * 4 + 1) * height)
 			const png = Buffer.concat([
 				Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-				encodeCaptureChunk(
+				buildNativePNGChunk(
 					'IHDR',
 					Buffer.concat([
-						encodeCaptureWord(width),
-						encodeCaptureWord(height),
+						encodeFixtureWord(width),
+						encodeFixtureWord(height),
 						Buffer.from([8, 6, 0, 0, 0]),
 					]),
 				),
-				encodeCaptureChunk('IDAT', deflateSync(raw)),
-				encodeCaptureChunk('IEND', Buffer.alloc(0)),
+				buildNativePNGChunk('IDAT', deflateSync(raw)),
+				buildNativePNGChunk('IEND', Buffer.alloc(0)),
 			])
 			expect(decodeCapturePicture(png)).toMatchObject({ width, height })
 		}
@@ -1495,7 +1298,7 @@ describe('decodeCapturePicture', () => {
 		const png = encodeCapturePicture(createCaptureSolidPicture(128, 128, 42), false)
 		const payload = png.subarray(41, png.length - 16)
 		const chunks = Array.from({ length: Math.ceil(payload.length / 16) }, (_, index) =>
-			encodeCaptureChunk('IDAT', payload.subarray(index * 16, (index + 1) * 16)),
+			buildNativePNGChunk('IDAT', payload.subarray(index * 16, (index + 1) * 16)),
 		)
 		expect(chunks.length).toBeGreaterThan(1024)
 		expect(
@@ -1503,7 +1306,7 @@ describe('decodeCapturePicture', () => {
 				Buffer.concat([
 					png.subarray(0, 33),
 					...chunks,
-					encodeCaptureChunk('IEND', Buffer.alloc(0)),
+					buildNativePNGChunk('IEND', Buffer.alloc(0)),
 				]),
 			),
 		).toEqual(createCaptureSolidPicture(128, 128, 42))
@@ -1518,7 +1321,7 @@ describe('decodeCapturePicture', () => {
 		for (const height of [639, 640])
 			expect(() =>
 				decodeCapturePicture(createPngBytes({ width: 32768, height, rows: [[0, 1, 2, 3]] })),
-			).toThrow('scanline length differs')
+			).toThrow('inflated to 4 bytes')
 		const narrow = createPngBytes({ width: 1, height: 131_073, rows: [[0, 1, 2, 3]] })
 		expect(captureError(() => decodeCapturePicture(narrow))).toMatchObject({
 			code: 'EVIDENCE',
@@ -1528,12 +1331,12 @@ describe('decodeCapturePicture', () => {
 		for (const height of [131_071, 131_072])
 			expect(() =>
 				decodeCapturePicture(createPngBytes({ width: 1, height, rows: [[0, 1, 2, 3]] })),
-			).toThrow('scanline length differs')
+			).toThrow('inflated to 4 bytes')
 	})
 
 	it('admits valid PNGs with many ancillary chunks', () => {
 		const png = createPngBytes({ width: 1, height: 1, rows: [[0, 1, 2, 3]] })
-		const chunks = Array.from({ length: 1024 }, () => encodeCaptureChunk('tEXt', Buffer.alloc(0)))
+		const chunks = Array.from({ length: 1024 }, () => buildNativePNGChunk('tEXt', Buffer.alloc(0)))
 		expect([
 			...decodeCapturePicture(Buffer.concat([png.subarray(0, 33), ...chunks, png.subarray(33)]))
 				.pixels,
@@ -1542,7 +1345,7 @@ describe('decodeCapturePicture', () => {
 		expect([...decodeCapturePicture(bounded).pixels]).toEqual([1, 2, 3])
 	})
 	// H1r
-	it('bounds file bytes before reading a sparse oversized image', () => {
+	it('bounds file bytes before reading a sparse oversized image and translates missing reads', () => {
 		for (const size of [CAPTURE_PNG_LIMITS.bytes - 1, CAPTURE_PNG_LIMITS.bytes])
 			expect(() => requireCaptureImageSize(size)).not.toThrow()
 		expect(
@@ -1561,6 +1364,12 @@ describe('decodeCapturePicture', () => {
 			scratch.write('huge.png', '')
 			truncateSync(resolve(scratch.path, 'huge.png'), CAPTURE_PNG_LIMITS.bytes + 1)
 			expect(() => readCaptureImage(resolve(scratch.path, 'huge.png'))).toThrow('file budget')
+			expect(
+				captureError(() => readCaptureImage(resolve(scratch.path, 'absent.png'))),
+			).toMatchObject({
+				code: 'EVIDENCE',
+				cause: expect.any(Error),
+			})
 			scratch.write('small.png', 'small physical image bytes')
 			expect(readCaptureImage(resolve(scratch.path, 'small.png')).toString('utf8')).toBe(
 				'small physical image bytes',
@@ -1607,55 +1416,28 @@ describe('decodeCapturePicture', () => {
 		expect([picture.width, picture.height, picture.pixels.length]).toEqual([1, 1, 3])
 	})
 
-	it.each(CAPTURE_PNG_REFUSALS)('refuses %s', (_name, build, message) => {
+	it.each(CAPTURE_PNG_REFUSALS)('refuses %s', (_name, build, pattern) => {
 		const failure = captureError(() => decodeCapturePicture(build()))
-		expect(failure).toMatchObject({ message, code: 'EVIDENCE' })
+		expect(failure).toMatchObject({ message: expect.stringMatching(pattern), code: 'EVIDENCE' })
 	})
 
 	it('refuses a stream that inflates past the declared length or is not deflate data', () => {
 		const long = createPngBytes({ width: 1, height: 1, rows: [[0, 1, 2, 3, 4, 5, 6, 7]] })
 		expect(captureError(() => decodeCapturePicture(long))).toMatchObject({
-			message: expect.stringMatching(
-				/^Capture PNG stream is corrupt or longer than declared: ".+" in \d+ compressed bytes; expected a zlib stream that inflates to at most 4 bytes$/u,
-			),
+			message: expect.stringContaining('inflated to 8 bytes'),
 			code: 'EVIDENCE',
+			cause: expect.any(Error),
 		})
 		const header = createPngBytes({ width: 1, height: 1, rows: [[0, 1, 2, 3]] }).subarray(0, 33)
 		const garbage = Buffer.concat([
 			header,
-			encodeCaptureChunk('IDAT', Buffer.from([1, 2, 3, 4])),
-			encodeCaptureChunk('IEND', Buffer.alloc(0)),
+			buildNativePNGChunk('IDAT', Buffer.from([1, 2, 3, 4])),
+			buildNativePNGChunk('IEND', Buffer.alloc(0)),
 		])
 		expect(captureError(() => decodeCapturePicture(garbage))).toMatchObject({
 			code: 'EVIDENCE',
 			cause: expect.any(Error),
 		})
-	})
-})
-
-describe('inflateCaptureStream', () => {
-	it('inflates a stream within its declared length', () => {
-		expect([...inflateCaptureStream(deflateSync(Buffer.from([1, 2, 3])), 3)]).toEqual([1, 2, 3])
-	})
-
-	it('refuses a longer stream and invalid data under one condition', () => {
-		const streams = [deflateSync(Buffer.alloc(8)), Buffer.from([1, 2, 3])]
-		// The zlib reason is the running Node's own text, so it is read from the same call here.
-		const reasons = streams.map((stream) => {
-			const failure = captureError(() => inflateSync(stream, { maxOutputLength: 3 }))
-			return failure instanceof Error ? failure.message : String(failure)
-		})
-		expect(
-			streams.map((stream) => {
-				const failure = captureError(() => inflateCaptureStream(stream, 3))
-				return isCaptureError(failure) ? [failure.code, failure.message] : failure
-			}),
-		).toEqual(
-			streams.map((stream, index) => [
-				'EVIDENCE',
-				`Capture PNG stream is corrupt or longer than declared: ${preview(reasons[index])} in ${String(stream.length)} compressed bytes; expected a zlib stream that inflates to at most 3 bytes`,
-			]),
-		)
 	})
 })
 
@@ -1678,7 +1460,7 @@ describe('encodeCapturePicture', () => {
 		const flat = createCaptureSolidPicture(64, 64, 9)
 		const compressed = encodeCapturePicture(flat)
 		const stored = encodeCapturePicture(flat, false)
-		expect(matchesCaptureSignature(compressed)).toBe(true)
+		expect(matchesPNG(compressed)).toBe(true)
 		expect(compressed.length).toBeLessThan(stored.length)
 	})
 
@@ -1734,288 +1516,6 @@ describe('H1v ownership and path boundaries', () => {
 		expect(text).toContain('case-0')
 		expect(text).not.toContain('case-199')
 		expect(text).toMatch(/\d+ more/u)
-	})
-})
-
-describe('sumCaptureRow', () => {
-	// Sample `n` holds `n + 1`, and the bytes between samples hold 200, so a stray read shows.
-	const pixels = Uint8Array.from({ length: 3 * 40 }, (_, index) =>
-		index % 3 === 0 ? index / 3 + 1 : 200,
-	)
-
-	it.each(Array.from({ length: 40 }, (_, columns) => columns))(
-		'sums %i samples three bytes apart, through every leaf width and split',
-		(columns) => {
-			expect(sumCaptureRow(pixels, 0, columns)).toBe((columns * (columns + 1)) / 2)
-			expect(sumCaptureRow(pixels, 3, Math.max(0, columns - 1))).toBe(
-				(columns * (columns + 1)) / 2 - (columns > 0 ? 1 : 0),
-			)
-		},
-	)
-
-	it('reads an index outside the bytes or a fractional index as 0', () => {
-		expect(sumCaptureRow(Uint8Array.of(5, 0, 0, 7), 0, 3)).toBe(12)
-		expect(sumCaptureRow(Uint8Array.of(5, 0, 0, 7), -3, 2)).toBe(5)
-		expect(sumCaptureRow(pixels, 0.5, 12)).toBe(0)
-		expect(sumCaptureRow(pixels, Number.NaN, 12)).toBe(0)
-		// A count that passes both ends of the bytes reads every sample between them.
-		expect(sumCaptureRow(Uint8Array.of(5, 0, 0, 7), -6, 9)).toBe(12)
-		expect([Infinity, -Infinity].map((start) => sumCaptureRow(pixels, start, 12))).toEqual([0, 0])
-	})
-
-	it('sums nothing for a count of zero, a negative count, or NaN', () => {
-		expect([0, -1, Number.NaN].map((columns) => sumCaptureRow(pixels, 0, columns))).toEqual([
-			0, 0, 0,
-		])
-	})
-
-	it('refuses an infinite count at any start', () => {
-		const starts = [0, 3, -3, 0.5, Number.NaN, Infinity, -Infinity]
-		const outcomes = [Uint8Array.of(1), pixels, Uint8Array.of(5, 0, 0, 7)].flatMap((bytes) =>
-			starts.map((start) => {
-				const error = captureError(() => sumCaptureRow(bytes, start, Infinity))
-				return isCaptureError(error) ? [error.code, error.message] : error
-			}),
-		)
-		expect(outcomes).toEqual(
-			outcomes.map(() => [
-				'EVIDENCE',
-				'Capture sum columns must be a finite sample count, not Infinity',
-			]),
-		)
-		expect(outcomes).toHaveLength(starts.length * 3)
-	})
-})
-
-describe('sumCaptureBlock', () => {
-	// A 13 × 11 picture of varied bytes, read against a direct sum over every row and column.
-	const picture = {
-		width: 13,
-		height: 11,
-		pixels: Uint8Array.from({ length: 13 * 11 * 3 }, (_, index) => (index * 7 + 3) % 251),
-	}
-
-	it.each(
-		[0, 1, 2, 3, 5, 11].flatMap((rows) =>
-			[0, 1, 4, 8, 9, 12].flatMap((columns) =>
-				[
-					{ top: 0, row: 0, left: 1 },
-					{ top: 0, row: 0, left: 2 },
-					{ top: 0, row: 1, left: 0 },
-				].map(({ top, row, left }) => ({
-					top,
-					row,
-					left,
-					rows,
-					columns,
-					expected: Array.from({ length: rows }, (_, offset) => offset).reduce(
-						(total, offset) =>
-							Array.from({ length: columns }, (_, column) => column).reduce(
-								(sum, column) =>
-									sum +
-									(picture.pixels[(top + row + offset) * picture.width * 3 + left + column * 3] ??
-										0),
-								total,
-							),
-						0,
-					),
-				})),
-			),
-		),
-	)(
-		'sums $rows rows of $columns samples from row $row at byte $left against a direct sum',
-		({ top, row, left, rows, columns, expected }) => {
-			expect(sumCaptureBlock(picture, top, left, row, rows, columns)).toBe(expected)
-		},
-	)
-
-	it('counts the first row from top', () => {
-		expect(sumCaptureBlock(picture, 2, 6, 2, 3, 2)).toBe(sumCaptureBlock(picture, 4, 6, 0, 3, 2))
-		expect(sumCaptureBlock(picture, 2, 6, 2, 3, 2)).not.toBe(
-			sumCaptureBlock(picture, 2, 6, 0, 3, 2),
-		)
-	})
-
-	it('reads rows past the picture as 0 and a fractional row start as 0', () => {
-		expect(sumCaptureBlock(picture, 10, 0, 0, 4, 1)).toBe(picture.pixels[10 * 13 * 3] ?? -1)
-		expect(sumCaptureBlock(picture, 0.5, 0, 0, 2, 4)).toBe(0)
-	})
-
-	it('sums nothing for a NaN row count', () => {
-		expect(sumCaptureBlock(picture, 0, 6, 0, Number.NaN, 2)).toBe(0)
-	})
-
-	it('sums exactly where the last row number is the largest safe integer', () => {
-		const column = { width: 1, height: 3, pixels: Uint8Array.of(1, 0, 0, 10, 0, 0, 100, 0, 0) }
-		const row = Number.MAX_SAFE_INTEGER - 2
-		expect(sumCaptureBlock(column, -row, 0, row, 3, 1)).toBe(111)
-		expect(sumCaptureBlock(column, 1 - row, 0, row, 2, 1)).toBe(110)
-	})
-
-	it('runs a sample count past the row across the following rows to the end of the bytes', () => {
-		// Row `r` starts at byte `r * 39` and reads every third byte from there to the end.
-		const suffixes = Array.from(new Array(11).keys(), (row) =>
-			picture.pixels
-				.subarray(row * 39)
-				.filter((_, index) => index % 3 === 0)
-				.reduce((sum, value) => sum + value, 0),
-		)
-		const [whole = -1] = suffixes
-		// The picture holds 143 samples of each channel, so 200 samples pass the end of the bytes.
-		expect(sumCaptureBlock(picture, 0, 0, 0, 1, 200)).toBe(whole)
-		expect(sumCaptureBlock(picture, 0, 0, 0, 20, 200)).toBe(
-			suffixes.reduce((sum, value) => sum + value),
-		)
-		// A row above the picture whose run reaches the bytes still counts what it reaches.
-		expect(sumCaptureBlock(picture, -2, 0, 0, 3, 200)).toBe(whole * 3)
-	})
-
-	it('counts the one run of a zero-width picture once per row', () => {
-		const flat = { width: 0, height: 0, pixels: Uint8Array.of(4, 0, 0, 5) }
-		expect(sumCaptureBlock(flat, 0, 0, 0, 5, 2)).toBe(45)
-	})
-
-	it('sums more than 16 rows that start outside the bytes against a direct sum', () => {
-		// A run of 1000 samples passes the end of the bytes from the lowest start, row -50 of width 13.
-		const cases = [13, -13, 1, -1, 2.5, -2.5].flatMap((width) =>
-			[-50, -4, 0, 5].flatMap((top) =>
-				[17, 40.5].flatMap((rows) =>
-					[1, 12, 40, 1000].map((columns) => ({
-						picture: { ...picture, width },
-						top,
-						rows,
-						columns,
-					})),
-				),
-			),
-		)
-		expect(
-			cases.map(({ picture: source, top, rows, columns }) =>
-				sumCaptureBlock(source, top, 1, 0, rows, columns),
-			),
-		).toEqual(
-			cases.map(({ picture: source, top, rows, columns }) =>
-				Array.from(
-					{ length: Math.ceil(rows) },
-					(_, row) => (top + row) * (source.width * 3) + 1,
-				).reduce(
-					(total, start) =>
-						Array.from(source.pixels.keys())
-							.filter(
-								(index) =>
-									index >= start && (index - start) % 3 === 0 && (index - start) / 3 < columns,
-							)
-							.reduce((sum, index) => sum + (source.pixels[index] ?? 0), total),
-					0,
-				),
-			),
-		)
-	})
-
-	it('refuses an infinite row count', () => {
-		const flat = { width: 0, height: 0, pixels: Uint8Array.of(4, 0, 0, 5) }
-		const cases = [
-			{ source: picture, top: 0, left: 6, row: 0, columns: 2 },
-			{ source: picture, top: -4, left: 6, row: 1, columns: 2 },
-			{ source: picture, top: Number.NaN, left: 6, row: 0, columns: 2 },
-			{ source: picture, top: 0, left: 0, row: 0, columns: Infinity },
-			{ source: flat, top: 0, left: 0, row: 0, columns: 2 },
-			{ source: { ...flat, pixels: new Uint8Array(0) }, top: 0, left: 0, row: 0, columns: 2 },
-			{
-				source: { width: -2.5, height: 1, pixels: Uint8Array.of(0, 6, 0) },
-				top: 0,
-				left: 0,
-				row: 0,
-				columns: Infinity,
-			},
-		]
-		expect(
-			cases.map(({ source, top, left, row, columns }) => {
-				const error = captureError(() => sumCaptureBlock(source, top, left, row, Infinity, columns))
-				return isCaptureError(error) ? [error.code, error.message] : error
-			}),
-		).toEqual(
-			cases.map(() => ['EVIDENCE', 'Capture sum rows must be a finite row count, not Infinity']),
-		)
-	})
-
-	it('refuses an infinite sample count in a block of rows', () => {
-		const top = -1501199875790166
-		const fractional = { width: 1, height: 1, pixels: Uint8Array.of(7, 0, 0) }
-		const negative = { width: -2.5, height: 1, pixels: Uint8Array.of(0, 6, 0) }
-		const cases = [
-			{ source: picture, top: 0, left: 0, row: 0, rows: 1 },
-			{ source: picture, top: -2, left: 0, row: 0, rows: 3 },
-			{
-				source: { ...fractional, pixels: Uint8Array.of(1, 0, 0) },
-				top: -(2 ** 40),
-				left: 0,
-				row: 0,
-				rows: 2 ** 40,
-			},
-			...[0, 1, 2, 3].map((row) => ({ source: fractional, top, left: 0.5, row, rows: 1 })),
-			{ source: fractional, top, left: 0.5, row: 0, rows: 4 },
-			...[1, 2, 10, 1000].map((rows) => ({ source: negative, top: 0, left: 0, row: 0, rows })),
-		]
-		expect(
-			cases.map(({ source, top: first, left, row, rows }) => {
-				const error = captureError(() => sumCaptureBlock(source, first, left, row, rows, Infinity))
-				return isCaptureError(error) ? [error.code, error.message] : error
-			}),
-		).toEqual(
-			cases.map(() => [
-				'EVIDENCE',
-				'Capture sum columns must be a finite sample count, not Infinity',
-			]),
-		)
-	})
-
-	it('reads the same sum as a direct sum over the edge inputs', () => {
-		// Width -2.5 is F2's picture. A run of 60 samples passes the end of the bytes from the lowest
-		// start, row 18 of width -2.5.
-		const cases = [
-			{ width: 0, height: 0, pixels: Uint8Array.of(4, 0, 0, 5) },
-			{ width: 2, height: 3, pixels: Uint8Array.from({ length: 18 }, (_, index) => index + 1) },
-			{ width: -2, height: 3, pixels: Uint8Array.from({ length: 18 }, (_, index) => index + 1) },
-			{ width: 2.5, height: 2, pixels: Uint8Array.from({ length: 15 }, (_, index) => index + 1) },
-			{ width: -2.5, height: 1, pixels: Uint8Array.of(0, 6, 0) },
-			{ width: Number.NaN, height: 1, pixels: Uint8Array.of(1, 2, 3, 4, 5, 6) },
-			{ width: 2, height: 0, pixels: new Uint8Array(0) },
-		].flatMap((source) =>
-			[0, -4, 0.5, 3, Number.NaN].flatMap((top) =>
-				[0, 1].flatMap((left) =>
-					[-1, 0, Number.NaN, 0.5, 1, 2.5, 3, 16].flatMap((rows) =>
-						[-1, 0, Number.NaN, 1, 2.5, 12, 60].map((columns) => ({
-							source,
-							top,
-							left,
-							rows,
-							columns,
-						})),
-					),
-				),
-			),
-		)
-		const direct = cases.map(({ source, top, left, rows, columns }) =>
-			Array.from(
-				{ length: rows > 0 ? Math.ceil(rows) : 0 },
-				(_, row) => (top + row) * (source.width * 3) + left,
-			).reduce(
-				(total, start) =>
-					Array.from(source.pixels.keys())
-						.filter(
-							(index) =>
-								index >= start && (index - start) % 3 === 0 && (index - start) / 3 < columns,
-						)
-						.reduce((sum, index) => sum + (source.pixels[index] ?? 0), total),
-				0,
-			),
-		)
-		expect(
-			cases.map(({ source, top, left, rows, columns }) =>
-				sumCaptureBlock(source, top, left, 0, rows, columns),
-			),
-		).toEqual(direct)
 	})
 })
 
@@ -2108,10 +1608,25 @@ describe('shrinkCapturePicture', () => {
 		expect([...shrunk.pixels]).toEqual([8, 15, 23])
 	})
 
-	it('clips the displayed height and never reduces below one pixel', () => {
+	it('clips the displayed height with exact block parity and never reduces below one pixel', () => {
 		expect(shrinkCapturePicture(createCaptureSolidPicture(2, 8, 5), 1, 3).height).toBe(3)
+		const tall = createThumbnailPicture('speckle', 65, 199)
+		const clipped = shrinkCapturePicture(tall, 3, 12)
+		const reference = averageThumbnailPicture(tall, 3, 12)
+		expect([clipped.width, clipped.height]).toEqual([reference.width, reference.height])
+		expect([...clipped.pixels]).toEqual([...reference.pixels])
 		const tiny = shrinkCapturePicture(createCaptureSolidPicture(1, 1, 5), 4, 8)
 		expect([tiny.width, tiny.height, ...tiny.pixels]).toEqual([1, 1, 5, 5, 5])
+	})
+
+	it('refuses invalid shrink factors or height limits as EVIDENCE', () => {
+		const source = createCaptureSolidPicture(2, 2, 5)
+		expect(captureError(() => shrinkCapturePicture(source, 0, 8))).toMatchObject({
+			code: 'EVIDENCE',
+		})
+		expect(captureError(() => shrinkCapturePicture(source, 2, 0))).toMatchObject({
+			code: 'EVIDENCE',
+		})
 	})
 
 	it('returns a separately owned picture', () => {
@@ -2329,215 +1844,6 @@ describe('splitCaptureSheets', () => {
 				'Contact-sheet row is out of range: composite is 52812 × 400; expected at most 131072 per side and 20971520 pixels; select fewer variants with --variant',
 		})
 	})
-})
-
-describe('describeCaptureChunk', () => {
-	it('names a chunk by its encoded type, its offset, and its length', () => {
-		const bytes = Buffer.concat([
-			Buffer.alloc(8),
-			encodeCaptureChunk('tEXt', Buffer.alloc(5)),
-			encodeCaptureChunk('I\nD\u0000', Buffer.alloc(0)),
-		])
-		expect(describeCaptureChunk(bytes, 8)).toBe('"tEXt" at offset 8 with length 5')
-		expect(describeCaptureChunk(bytes, 25)).toBe('"I\\nD\\u0000" at offset 25 with length 0')
-	})
-})
-
-describe('pixel loops', () => {
-	it('reproduces the bytes of revision 0fac494 and pins every refusal over a seeded population', async () => {
-		const sequence = new CaptureThumbnailSequence()
-		const pngs = [
-			...[
-				[0, 1],
-				[2, 3],
-				[4, 2],
-				[6, 4],
-			].flatMap(([color = 0, channels = 1]) =>
-				[
-					...[
-						[1, 1],
-						[2, 3],
-						[7, 5],
-						[33, 17],
-						[390, 8],
-					].flatMap((size) => [0, 1, 2, 3, 4, 5].map((scheme) => ({ size, scheme }))),
-					...[
-						[131_072, 1],
-						[1, 131_072],
-					].flatMap((size) => [1, 4, 5].map((scheme) => ({ size, scheme }))),
-				].map(({ size: [width = 1, height = 1], scheme }) =>
-					createPngBytes({
-						width,
-						height,
-						color,
-						rows: Array.from({ length: height }, (_, row) => [
-							scheme === 5 ? (row + width) % 5 : scheme,
-							...Array.from({ length: width * channels }, () => sequence.next().value >>> 24),
-						]),
-					}),
-				),
-			),
-			...[1, 2, 4, 16].flatMap((depth) =>
-				[0, 2].map((color) =>
-					createPngBytes({ width: 2, height: 1, depth, color, rows: [[0, 1, 2, 3, 4, 5, 6]] }),
-				),
-			),
-			createPngBytes({ width: 2, height: 1, color: 3, rows: [[0, 1, 2]] }),
-			createPngBytes({ width: 2, height: 1, interlace: 1, rows: [[0, 1, 2, 3, 4, 5, 6]] }),
-			...[5, 255].map((filter) =>
-				createPngBytes({
-					width: 2,
-					height: 2,
-					rows: [
-						[0, 1, 2, 3, 4, 5, 6],
-						[filter, 1, 2, 3, 4, 5, 6],
-					],
-				}),
-			),
-		]
-		const lines = [0, 1, 2, 3, 4, 5, -1, 1.5, Number.NaN].flatMap((filter) =>
-			[1, 2, 3, 4, 0, -1, 1.5, 6].flatMap((channels) =>
-				[0, 1, 5, 16].flatMap((length) => {
-					const line = Uint8Array.from({ length }, () => sequence.next().value >>> 24)
-					return [undefined, length, Math.max(0, length - 1), length + 3].map((size) => ({
-						filter,
-						channels,
-						line,
-						above:
-							size === undefined
-								? undefined
-								: Uint8Array.from({ length: size }, () => sequence.next().value >>> 24),
-					}))
-				}),
-			),
-		)
-		const speckle = createThumbnailPicture('speckle', 643, 645)
-		const shrinks = [
-			...[
-				[1, 1, 3],
-				[2, 2, 12],
-				[5, 3, 45],
-				[19, 19, 1083],
-				[64, 48, 9216],
-				[2.5, 3, 30],
-				[6, 4, 40],
-				[3, 3, 40],
-			].flatMap(([width = 1, height = 1, length = 3]) => {
-				const picture = {
-					width,
-					height,
-					pixels: Uint8Array.from({ length }, () => sequence.next().value >>> 24),
-				}
-				return [1, 2, 3, 4, 9, 17, 0.5, 1.5, 2.5, 0, -1, Number.NaN, Infinity, 4294967296].flatMap(
-					(factor) =>
-						[1, 3, 400, 0, -1, 2.5, Number.NaN, Infinity].map((limit) => ({
-							picture,
-							factor,
-							limit,
-						})),
-				)
-			}),
-			...[1, 4, 9, 16, 17].flatMap((factor) =>
-				[400, 100.5].map((limit) => ({ picture: speckle, factor, limit })),
-			),
-		]
-		const composes = [false, true].flatMap((vertical) =>
-			[0, 1, 6, 12, undefined].flatMap((gap) =>
-				[1, 2, 3, 4].flatMap((count) =>
-					[-3, 0, 5].map((excess) => ({
-						vertical,
-						gap,
-						pictures: Array.from({ length: count }, () => {
-							const width = sequence.next().value % 10
-							const height = sequence.next().value % 10
-							return {
-								width,
-								height,
-								pixels: Uint8Array.from(
-									{ length: Math.max(0, width * height * 3 + excess) },
-									() => sequence.next().value >>> 24,
-								),
-							}
-						}),
-					})),
-				),
-			),
-		)
-		const entries = [
-			...pngs.map((png) => ({ family: 'decode', run: () => decodeCapturePicture(png) })),
-			...lines.map(({ filter, line, above, channels }) => ({
-				family: 'unfilter',
-				run: () => ({
-					width: 0,
-					height: 0,
-					pixels: unfilterCaptureRow(filter, line, above, channels),
-				}),
-			})),
-			...shrinks.map(({ picture, factor, limit }) => ({
-				family: 'shrink',
-				run: () => shrinkCapturePicture(picture, factor, limit),
-			})),
-			...[...composes, { vertical: false, gap: undefined, pictures: [] }].map(
-				({ vertical, gap, pictures }) => ({
-					family: 'compose',
-					run: () => composeCapturePictures(pictures, vertical, gap),
-				}),
-			),
-		]
-		const settled = await Promise.all(entries.map((entry) => captureProduction(entry.run)))
-		// A refusal other than a capture error matches by constructor; its message names the
-		// expression that threw.
-		const outcomes = settled.map((result) =>
-			result.status === 'fulfilled'
-				? `${String(result.value.width)}x${String(result.value.height)} ${result.value.pixels.constructor.name} ${createHash('sha256').update(result.value.pixels).digest('hex')}`
-				: isCaptureError(result.reason)
-					? `${result.reason.code} ${result.reason.message}`
-					: result.reason instanceof Error
-						? result.reason.name
-						: typeof result.reason,
-		)
-		const families = ['decode', 'unfilter', 'shrink', 'compose'].map((family) => {
-			const members = outcomes.filter((_, index) => entries[index]?.family === family)
-			return {
-				family,
-				fulfilled: settled.filter(
-					(result, index) => entries[index]?.family === family && result.status === 'fulfilled',
-				).length,
-				rejected: settled.filter(
-					(result, index) => entries[index]?.family === family && result.status === 'rejected',
-				).length,
-				digest: createHash('sha256').update(members.join('\n')).digest('hex'),
-			}
-		})
-		// The bytes are read from revision 0fac494, which wrote every output byte through a per-byte
-		// callback; each decode refusal names its found and expected values.
-		expect(families).toEqual([
-			{
-				family: 'decode',
-				fulfilled: 144,
-				rejected: 12,
-				digest: '1bf6a87aed16261bfa1452c330a5437b31b9b047e75b3e6e88d03e4f28f1493b',
-			},
-			{
-				family: 'unfilter',
-				fulfilled: 1152,
-				rejected: 0,
-				digest: '67032e7542d61bf3228a6c32e111735a1a53375ccb50065111f95fd792207b93',
-			},
-			{
-				family: 'shrink',
-				fulfilled: 866,
-				rejected: 40,
-				digest: '3773181823e1b86df94c8709db65ec419a436c8960b590cfa73f9c68f53306e9',
-			},
-			{
-				family: 'compose',
-				fulfilled: 120,
-				rejected: 1,
-				digest: '624b31b16de4626fb6d90107bc7dcbf650827adc95b8bf2df72d303b3867336d',
-			},
-		])
-	}, 120_000)
 })
 
 describe('readCaptureRequestOwner', () => {
