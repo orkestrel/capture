@@ -1424,7 +1424,7 @@ describe('decodeCapturePicture', () => {
 	it('refuses a stream that inflates past the declared length or is not deflate data', () => {
 		const long = createPngBytes({ width: 1, height: 1, rows: [[0, 1, 2, 3, 4, 5, 6, 7]] })
 		expect(captureError(() => decodeCapturePicture(long))).toMatchObject({
-			message: expect.stringContaining('inflated to 8 bytes'),
+			message: expect.stringContaining('inflated past expected 4 bytes for 1x1'),
 			code: 'EVIDENCE',
 			cause: expect.any(Error),
 		})
