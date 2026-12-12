@@ -1670,8 +1670,11 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 				invocation.attach()
 				const log = resolve(invocation.directory, 'deadline-first.log')
 				const execution = invocation.spawn([OUTPUT, 'grace'], log, false, 1_500)
-				await waitForCondition('the grace child is terminating', () =>
-					(scratch.read(log) ?? '').includes('terminating'),
+				// The child reports `terminating` only after the 1_500 ms deadline, so the budget exceeds it.
+				await waitForCondition(
+					'the grace child is terminating',
+					() => (scratch.read(log) ?? '').includes('terminating'),
+					{ budget: 5_000 },
 				)
 				process.emit('SIGINT')
 				const outcome = await execution
