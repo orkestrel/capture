@@ -94,19 +94,19 @@
 		"prepublishOnly": "npm run format:check && npm run lint:check && npm run check && npm run build && npm test && npm run test:distribution -- --mode release"
 	},
 	"dependencies": {
-		"@orkestrel/console": "^0.0.27",
-		"@orkestrel/contract": "^0.0.30",
-		"@orkestrel/image": "^0.0.3",
-		"@orkestrel/ndjson": "^0.0.24",
-		"@orkestrel/process": "^0.0.26",
-		"@orkestrel/timeout": "^0.0.23"
+		"@orkestrel/console": "^0.0.28",
+		"@orkestrel/contract": "^0.0.31",
+		"@orkestrel/image": "^0.0.4",
+		"@orkestrel/ndjson": "^0.0.25",
+		"@orkestrel/process": "^0.0.27",
+		"@orkestrel/timeout": "^0.0.24"
 	},
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.61.0",
-		"@orkestrel/guide": "^0.0.39",
-		"@orkestrel/probe": "^0.0.36",
-		"@orkestrel/scaffold": "^0.0.162",
-		"@orkestrel/test": "^0.0.58",
+		"@orkestrel/guide": "^0.0.40",
+		"@orkestrel/probe": "^0.0.37",
+		"@orkestrel/scaffold": "^0.0.163",
+		"@orkestrel/test": "^0.0.59",
 		"@types/node": "^24.19.5",
 		"@vitest/browser-playwright": "^5.0.5",
 		"oxfmt": "^0.82.0",
@@ -117,7 +117,7 @@
 		"vitest": "^5.1.2"
 	},
 	"peerDependencies": {
-		"@orkestrel/test": "^0.0.58",
+		"@orkestrel/test": "^0.0.59",
 		"@vitest/browser-playwright": "^5.0.5",
 		"playwright": "^1.65.0",
 		"vite": "^8.3.8",
