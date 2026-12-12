@@ -1,6 +1,6 @@
 {
 	"name": "@orkestrel/capture",
-	"version": "0.0.22",
+	"version": "0.0.23",
 	"description": "Evidence protocol, integrity engine, and runner that stamp browser journey frames with source provenance and classify their freshness.",
 	"keywords": [
 		"browser",
