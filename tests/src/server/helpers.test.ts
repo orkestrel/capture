@@ -16,7 +16,7 @@ import { dirname, matchesGlob, resolve, win32 } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { deflateSync } from 'node:zlib'
 import { parseJSON, preview } from '@orkestrel/contract'
-import { matchesPNG } from '@orkestrel/image'
+import { cropRaster, matchesPNG, shrinkRaster } from '@orkestrel/image'
 import { buildNativePNGChunk } from '@orkestrel/image/server'
 import { createProgressPlugin, createScratch, supportsDirectoryLinks } from '@orkestrel/test/server'
 import {
@@ -1634,6 +1634,31 @@ describe('shrinkCapturePicture', () => {
 		const shrunk = shrinkCapturePicture(source, 1, 8)
 		shrunk.pixels.fill(0)
 		expect([...source.pixels]).toEqual(new Array(12).fill(5))
+	})
+
+	it('produces pixels byte-identical to cropping before shrinking while owning its output buffer', () => {
+		const tall = createThumbnailPicture('speckle', 65, 199)
+		for (const factor of [1, 3]) {
+			const limit = 12
+			const actual = shrinkCapturePicture(tall, factor, limit)
+			const cropped = cropRaster(
+				{ width: tall.width, height: tall.height, samples: tall.pixels },
+				{ x: 0, y: 0, width: tall.width, height: limit * factor },
+			)
+			const expected = shrinkRaster(cropped, factor)
+			expect([actual.width, actual.height]).toEqual([expected.width, expected.height])
+			expect(Buffer.from(actual.pixels)).toEqual(Buffer.from(expected.samples))
+			const originalFirst = tall.pixels[0]
+			actual.pixels.fill(0)
+			expect(tall.pixels[0]).toBe(originalFirst)
+		}
+	})
+
+	it('refuses clipped pictures whose pixel length mismatches their dimensions as EVIDENCE', () => {
+		const invalid = { width: 2, height: 8, pixels: new Uint8Array(2 * 8 * 3 + 3) }
+		expect(captureError(() => shrinkCapturePicture(invalid, 1, 3))).toMatchObject({
+			code: 'EVIDENCE',
+		})
 	})
 })
 

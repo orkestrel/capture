@@ -89,7 +89,7 @@ import {
 	parseJSON,
 	preview,
 } from '@orkestrel/contract'
-import { composeRasters, cropRaster, isImageError, shrinkRaster } from '@orkestrel/image'
+import { checkRaster, composeRasters, isImageError, shrinkRaster } from '@orkestrel/image'
 import {
 	createNativePNGDecoder,
 	createNativePNGEncoder,
@@ -1310,10 +1310,17 @@ export function shrinkCapturePicture(
 		throw new CaptureError('Invalid capture shrink limit', { code: 'EVIDENCE' })
 	try {
 		const raster = { width: picture.width, height: picture.height, samples: picture.pixels }
-		const source =
+		const clipped =
 			isSafeInteger(factor) && factor > 0 && Math.ceil(picture.height / factor) > limit
-				? cropRaster(raster, { x: 0, y: 0, width: picture.width, height: limit * factor })
-				: raster
+		if (clipped) checkRaster(raster)
+		const height = clipped ? limit * factor : picture.height
+		const source = clipped
+			? {
+					width: picture.width,
+					height,
+					samples: raster.samples.subarray(0, picture.width * height * 3),
+				}
+			: raster
 		const shrunk = shrinkRaster(source, factor)
 		return { width: shrunk.width, height: shrunk.height, pixels: shrunk.samples }
 	} catch (error) {

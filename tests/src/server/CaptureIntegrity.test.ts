@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, linkSync, readdirSync, renameSync, rmSync, symlinkSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseJSON } from '@orkestrel/contract'
+import { PNG_SIGNATURE } from '@orkestrel/image'
 import { executeSync } from '@orkestrel/process/server'
 import { createScratch, supportsDirectoryLinks, supportsFileLinks } from '@orkestrel/test/server'
 import {
@@ -2140,6 +2141,58 @@ describe('CaptureIntegrity registry reading', { timeout: FIXTURE_TIMEOUT }, () =
 			await expect(vue.read({ selector: 'pages:mail' })).rejects.toThrow(
 				'Prepare the explicit complete-registry refresh',
 			)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('accepts a minimal eight-byte PNG signature without requiring full pixel chunks', async () => {
+		const fixture = new IntegrityFixture({ core, server })
+		try {
+			fixture.seed()
+			const stage = fixture.stage({ selector: 'pages:mail', state: 'mail-screen', case: MAIL })
+			const signature = Uint8Array.from(PNG_SIGNATURE)
+			const result = await fixture.engine.stamp({
+				...stage,
+				execute: async () => {
+					const outcome = await stage.execute()
+					fixture.write(MAIL_IMAGE, signature)
+					return outcome
+				},
+			})
+			expect(result.entries).toHaveLength(1)
+			expect(result.entries[0]?.image.digest).toBe(computeCaptureHash(signature))
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it.each([
+		{ label: 'empty file', bytes: Uint8Array.of() },
+		{ label: 'seven-byte prefix', bytes: Uint8Array.from(PNG_SIGNATURE.slice(0, 7)) },
+		{
+			label: 'corrupted signature byte',
+			bytes: Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x00]),
+		},
+	])('refuses a $label as EVIDENCE without modifying the existing manifest', async ({ bytes }) => {
+		const fixture = await IntegrityFixture.current({ core, server })
+		try {
+			const before = fixture.read(fixture.options.manifest)
+			const stage = fixture.stage({ selector: 'pages:mail', state: 'mail-screen', case: MAIL })
+			await expect(
+				fixture.engine.stamp({
+					...stage,
+					execute: async () => {
+						const outcome = await stage.execute()
+						fixture.write(MAIL_IMAGE, bytes)
+						return outcome
+					},
+				}),
+			).rejects.toMatchObject({
+				code: 'EVIDENCE',
+				message: expect.stringContaining(`Capture output is not a PNG: ${MAIL_IMAGE}`),
+			})
+			expect(fixture.read(fixture.options.manifest)).toEqual(before)
 		} finally {
 			fixture.destroy()
 		}

@@ -1,10 +1,17 @@
 import * as core from '@src/core'
 import * as server from '@src/server'
-import { existsSync, mkdirSync, renameSync, readdirSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { isRecord } from '@orkestrel/contract'
 import { createScratch, supportsDirectoryLinks } from '@orkestrel/test/server'
-import { CaptureSheets, decodeCapturePicture } from '@src/server'
+import {
+	CAPTURE_SHEET,
+	CaptureSheets,
+	composeCapturePictures,
+	decodeCapturePicture,
+	encodeCapturePicture,
+	shrinkCapturePicture,
+} from '@src/server'
 import { describe, expect, it } from 'vitest'
 import {
 	buildFixtureVariants,
@@ -486,6 +493,66 @@ describe('CaptureSheets over a real wrapper and real frames', { timeout: FIXTURE
 			])
 			expect(accepted.status).toBe(0)
 			expect(existsSync(resolve(fixture.root, 'tmp/accepted-sheets/sheet-001.png'))).toBe(true)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('writes PNG bytes identical to nested group, row, and sheet composition across mixed and missing cells', async () => {
+		const fixture = new ReaderFixture({ core, server })
+		try {
+			fixture.seed()
+			await fixture.capture({
+				variants: [...VARIANTS],
+				picture: {
+					'mail-screen': { width: 641, height: 1201 },
+					'mail-reader': { width: 128, height: 900 },
+					'mail-quotes': { width: 180, height: 110 },
+					'board-screen': { width: 400, height: 220 },
+					'files-reading': { width: 90, height: 50 },
+				},
+			})
+			// Remove one image file so the sheet exercises the unreadable red-mark cell alongside shrunk frames.
+			rmSync(resolve(fixture.root, 'tmp/captures/files-focused/files-reading--light-320.png'))
+			const result = await fixture.run('contact-sheets', ['all', '--output', 'tmp/flat-sheets'])
+			expect(result.status).toBe(1)
+			const index = readCaptureSheetIndex(fixture, 'tmp/flat-sheets')
+			if (!Array.isArray(index.sheets) || !isRecord(index.sheets[0]))
+				throw new Error('Missing first sheet index')
+			const sheetRows = index.sheets[0].rows
+			if (!Array.isArray(sheetRows)) throw new Error('Missing sheet rows')
+			const mark = {
+				width: CAPTURE_SHEET.mark.width,
+				height: CAPTURE_SHEET.mark.height,
+				pixels: Uint8Array.from(
+					{ length: CAPTURE_SHEET.mark.width * CAPTURE_SHEET.mark.height * 3 },
+					(_, offset) =>
+						offset % 3 === 0 ? CAPTURE_SHEET.mark.present : CAPTURE_SHEET.mark.absent,
+				),
+			}
+			const referenceRows = sheetRows.map((row) => {
+				if (!Array.isArray(row)) throw new Error('Invalid indexed row')
+				const groupPictures = row.map((group) => {
+					if (!isRecord(group) || !Array.isArray(group.cells))
+						throw new Error('Invalid indexed group')
+					const cellPictures = group.cells.map((cell) => {
+						if (!isRecord(cell) || !isRecord(cell.entry) || typeof cell.entry.file !== 'string')
+							throw new Error('Invalid indexed cell')
+						const path = resolve(fixture.root, cell.entry.file)
+						if (!existsSync(path)) return mark
+						const source = decodeCapturePicture(fixture.read(cell.entry.file))
+						const factor = Math.max(1, Math.ceil(source.width / CAPTURE_SHEET.cell))
+						return shrinkCapturePicture(source, factor, CAPTURE_SHEET.limit)
+					})
+					return composeCapturePictures(cellPictures, false)
+				})
+				return composeCapturePictures(groupPictures, false, CAPTURE_SHEET.gap)
+			})
+			const expectedPicture = composeCapturePictures(referenceRows, true, CAPTURE_SHEET.gap)
+			const expectedBytes = encodeCapturePicture(expectedPicture)
+			const actualBytes = fixture.read('tmp/flat-sheets/sheet-001.png')
+			expect(actualBytes).toEqual(expectedBytes)
+			expect(decodeCapturePicture(actualBytes).pixels).toEqual(expectedPicture.pixels)
 		} finally {
 			fixture.destroy()
 		}

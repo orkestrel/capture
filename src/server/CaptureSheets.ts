@@ -1,3 +1,4 @@
+import type { RasterLayer } from '@orkestrel/image'
 import type {
 	CaptureNarratorInterface,
 	CapturePicture,
@@ -6,17 +7,17 @@ import type {
 	CaptureSheetGroup,
 	CaptureSheetIndex,
 	CaptureSheetOptions,
-	CaptureSheetPage,
-	CaptureSheetRow,
 	CaptureSheetsInterface,
 	CaptureWriteHandler,
 } from './types.js'
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
 import { attempt } from '@orkestrel/contract'
+import { composeRasters, isImageError } from '@orkestrel/image'
 import { CaptureError, describeCaptureError, isCapturePath, resolveCaptureOwner } from '@src/core'
 import {
 	CAPTURE_EXIT,
+	CAPTURE_PNG_LIMITS,
 	CAPTURE_REPORT_LINES,
 	CAPTURE_SHEET,
 	CAPTURE_SHEET_FILES,
@@ -27,7 +28,6 @@ import { CaptureNarrator } from './CaptureNarrator.js'
 import { CapturePreflight } from './CapturePreflight.js'
 import {
 	buildCaptureReaderReport,
-	composeCapturePictures,
 	computeCaptureComposite,
 	encodeCapturePicture,
 	normalizeSlashes,
@@ -116,54 +116,33 @@ export class CaptureSheets implements CaptureSheetsInterface {
 			const result = await new CapturePreflight(reader).check()
 			// Rows are paged, and a row too large for any page refused, from cell sizes before composing.
 			const pages = splitCaptureSheets(
-				splitCapturePages(this.#groups(result), CAPTURE_SHEET.pairs).map((pair) => ({
-					pair,
-					...computeCaptureComposite(
-						pair.map((group) =>
-							computeCaptureComposite(
-								group.cells.map((cell) => cell.picture),
-								false,
-							),
-						),
-						false,
-						CAPTURE_SHEET.gap,
-					),
-				})),
-				CAPTURE_SHEET.rows,
-				CAPTURE_SHEET.gap,
-			)
-			const sheets = pages.map((page, index): CaptureSheetPage => {
-				const file = `${CAPTURE_SHEET_FILES.prefix}${String(index + 1).padStart(CAPTURE_SHEET_FILES.digits, '0')}.png`
-				this.#narrator.bar(
-					renderCaptureSheet(index + 1, pages.length, file),
-					index + 1,
-					pages.length,
-				)
-				const rows = page.map(({ pair }): CaptureSheetRow => {
-					const groups = pair.map((group): CaptureSheetGroup => ({
+				splitCapturePages(this.#groups(result), CAPTURE_SHEET.pairs).map((pair) => {
+					const groups = pair.map((group) => ({
 						...group,
-						picture: composeCapturePictures(
+						...computeCaptureComposite(
 							group.cells.map((cell) => cell.picture),
 							false,
 						),
 					}))
 					return {
 						groups,
-						picture: composeCapturePictures(
-							groups.map((group) => group.picture),
-							false,
-							CAPTURE_SHEET.gap,
-						),
+						...computeCaptureComposite(groups, false, CAPTURE_SHEET.gap),
 					}
-				})
+				}),
+				CAPTURE_SHEET.rows,
+				CAPTURE_SHEET.gap,
+			)
+			const sheets = pages.map((page, index) => {
+				const file = `${CAPTURE_SHEET_FILES.prefix}${String(index + 1).padStart(CAPTURE_SHEET_FILES.digits, '0')}.png`
+				this.#narrator.bar(
+					renderCaptureSheet(index + 1, pages.length, file),
+					index + 1,
+					pages.length,
+				)
 				return {
 					file,
-					rows,
-					picture: composeCapturePictures(
-						rows.map((row) => row.picture),
-						true,
-						CAPTURE_SHEET.gap,
-					),
+					rows: page,
+					picture: this.#compose(page),
 				}
 			})
 			if (sheets.length > 0 && this.#narrator.mode === 'tty') {
@@ -207,6 +186,67 @@ export class CaptureSheets implements CaptureSheetsInterface {
 			this.#narrator.clear()
 			this.#stderr(`${describeCaptureError(error)}\n`)
 			return resolveCaptureExit(error)
+		}
+	}
+
+	// Composites every cell of a paged sheet directly onto one gray RGB canvas in a single pass.
+	#compose(
+		rows: ReadonlyArray<{
+			readonly width: number
+			readonly height: number
+			readonly groups: ReadonlyArray<
+				Omit<CaptureSheetGroup, 'picture'> & { readonly width: number; readonly height: number }
+			>
+		}>,
+	): CapturePicture {
+		const { width, height } = computeCaptureComposite(rows, true, CAPTURE_SHEET.gap)
+		if (width === 0 || height === 0) return { width, height, pixels: new Uint8Array(0) }
+		const cellGap = 6
+		const layers: RasterLayer[] = []
+		let rowY = 0
+		for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+			const row = rows[rowIndex]
+			if (row === undefined) continue
+			let groupX = 0
+			for (let groupIndex = 0; groupIndex < row.groups.length; groupIndex += 1) {
+				const group = row.groups[groupIndex]
+				if (group === undefined) continue
+				let cellX = groupX
+				for (let cellIndex = 0; cellIndex < group.cells.length; cellIndex += 1) {
+					const cell = group.cells[cellIndex]
+					if (cell === undefined) continue
+					const { width: cellWidth, height: cellHeight, pixels } = cell.picture
+					if (cellWidth > 0 && cellHeight > 0) {
+						const expected = cellWidth * cellHeight * 3
+						const padded = pixels.length < expected ? new Uint8Array(expected) : undefined
+						if (padded !== undefined) padded.set(pixels)
+						const samples =
+							padded ?? (pixels.length > expected ? pixels.subarray(0, expected) : pixels)
+						layers.push({
+							raster: { width: cellWidth, height: cellHeight, samples },
+							x: cellX,
+							y: rowY,
+						})
+					}
+					cellX += cellWidth + cellGap
+				}
+				groupX += group.width + CAPTURE_SHEET.gap
+			}
+			rowY += row.height + CAPTURE_SHEET.gap
+		}
+		try {
+			const composed = composeRasters({
+				width,
+				height,
+				layers,
+				background: [128, 128, 128],
+				limits: CAPTURE_PNG_LIMITS,
+			})
+			return { width: composed.width, height: composed.height, pixels: composed.samples }
+		} catch (error) {
+			if (isImageError(error))
+				throw new CaptureError(error.message, { code: 'EVIDENCE', cause: error })
+			throw error
 		}
 	}
 
@@ -287,7 +327,12 @@ export class CaptureSheets implements CaptureSheetsInterface {
 	// Writes the notes document: the mixed observations, then each sheet with its cells described.
 	#notes(
 		result: CapturePreflightResult,
-		sheets: readonly CaptureSheetPage[],
+		sheets: ReadonlyArray<{
+			readonly file: string
+			readonly rows: ReadonlyArray<{
+				readonly groups: ReadonlyArray<Omit<CaptureSheetGroup, 'picture'>>
+			}>
+		}>,
 		output: string,
 	): readonly string[] {
 		return [

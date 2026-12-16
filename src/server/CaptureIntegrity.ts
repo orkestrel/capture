@@ -32,9 +32,12 @@ import type {
 } from './types.js'
 import { randomUUID } from 'node:crypto'
 import {
+	closeSync,
 	existsSync,
 	mkdirSync,
+	openSync,
 	readFileSync,
+	readSync,
 	readdirSync,
 	realpathSync,
 	renameSync,
@@ -44,7 +47,7 @@ import {
 } from 'node:fs'
 import { dirname, isAbsolute, matchesGlob, relative, resolve, sep } from 'node:path'
 import { isRecord, parseJSON } from '@orkestrel/contract'
-import { matchesPNG } from '@orkestrel/image'
+import { PNG_SIGNATURE, matchesPNG } from '@orkestrel/image'
 import { executeSync } from '@orkestrel/process/server'
 import {
 	CAPTURE_VERSION,
@@ -1052,7 +1055,7 @@ export class CaptureIntegrity implements CaptureIntegrityInterface {
 			(previous !== undefined && matchesCaptureFile(previous, current))
 		)
 			throw new CaptureError(`Missing or stale execution output: ${file}`, { code: 'STAGE' })
-		if (image && !matchesPNG(readCaptureImage(this.#path(file))))
+		if (image && !this.#matchesPNG(this.#path(file)))
 			throw new CaptureError(`Capture output is not a PNG: ${file}`, { code: 'EVIDENCE' })
 		return current
 	}
@@ -1559,6 +1562,23 @@ export class CaptureIntegrity implements CaptureIntegrityInterface {
 			renameSync(path, target)
 		} finally {
 			if (existsSync(path)) rmSync(path)
+		}
+	}
+
+	// Validates only the eight-byte PNG file signature without reading the full image payload.
+	#matchesPNG(path: string): boolean {
+		const header = new Uint8Array(PNG_SIGNATURE.length)
+		const descriptor = openSync(path, 'r')
+		try {
+			let offset = 0
+			for (let step = 0; step < header.length && offset < header.length; step += 1) {
+				const read = readSync(descriptor, header, offset, header.length - offset, offset)
+				if (read <= 0) break
+				offset += read
+			}
+			return matchesPNG(header.subarray(0, offset))
+		} finally {
+			closeSync(descriptor)
 		}
 	}
 }
