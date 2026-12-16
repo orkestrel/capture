@@ -96,16 +96,16 @@
 	"dependencies": {
 		"@orkestrel/console": "^0.0.28",
 		"@orkestrel/contract": "^0.0.31",
-		"@orkestrel/image": "^0.0.5",
+		"@orkestrel/image": "^0.0.6",
 		"@orkestrel/ndjson": "^0.0.26",
 		"@orkestrel/process": "^0.0.27",
 		"@orkestrel/timeout": "^0.0.24"
 	},
 	"devDependencies": {
-		"@microsoft/api-extractor": "^7.61.0",
+		"@microsoft/api-extractor": "^7.61.1",
 		"@orkestrel/guide": "^0.0.41",
 		"@orkestrel/probe": "^0.0.38",
-		"@orkestrel/scaffold": "^0.0.166",
+		"@orkestrel/scaffold": "^0.0.167",
 		"@orkestrel/test": "^0.0.61",
 		"@types/node": "^24.19.5",
 		"@vitest/browser-playwright": "^5.0.5",
