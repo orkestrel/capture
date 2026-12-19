@@ -3,6 +3,7 @@ import type {
 	CaptureArtifactResult,
 	CaptureCheckFrame,
 	CaptureDecodedImage,
+	CaptureInvocationInterface,
 	CaptureJudgedFrame,
 	CaptureJudgedRecord,
 	CaptureProducer,
@@ -124,74 +125,7 @@ export class CapturePreflight implements CapturePreflightInterface {
 	 * ```
 	 */
 	async read(): Promise<CaptureReaderSelection> {
-		const { root, config, selection } = this.#options
-		const invocation = new CaptureInvocation({
-			command: 'stale',
-			root,
-			requests: this.#options.requests ?? CAPTURE_DEFAULTS.requests,
-			stdout: () => undefined,
-			stderr: this.#stderr,
-		})
-		invocation.attach()
-		try {
-			const loaded = await this.#load(config, invocation)
-			requireCaptureArgument(root, resolve(root, this.#options.journeys), '--journeys')
-			if (this.#options.checks !== undefined)
-				requireCaptureArgument(root, resolve(root, this.#options.checks), '--checks')
-			if (!isCapturePath(resolveCaptureRelative(root, config)))
-				throw new CaptureError('Reader config must be a contained repository path', {
-					code: 'USAGE',
-				})
-			requireCaptureSelection(
-				selection.selector,
-				[],
-				loaded.map((entry) => entry.project),
-				[],
-				selection.portfolio,
-			)
-			const primary = requireCaptureProjects(loaded.map((entry) => entry.project))
-			const standalone = resolveCaptureStandalone(
-				primary.standalone,
-				selection.selector,
-				selection.portfolio,
-			)
-			const options = buildCaptureIntegrityOptions(root, primary, standalone)
-			requireCaptureSelection(
-				selection.selector,
-				selection.variants ?? [],
-				loaded.map((entry) => entry.project),
-				readCaptureVariants(root, resolve(root, options.directory, CAPTURE_REGISTRY_FILE)),
-			)
-			const integrity = new CaptureIntegrity(options)
-			const population = await integrity.read(selection)
-			// A standalone root's producers belong to another wrapper, so only the primary population is mapped.
-			if (
-				standalone === undefined &&
-				population.entries.some(
-					(entry) => !loaded.some((candidate) => candidate.producer.project === entry.project),
-				)
-			)
-				throw new CaptureError('Authenticated destination has no actual wrapper project', {
-					code: 'HOST',
-				})
-			return {
-				integrity,
-				population,
-				variants: loaded.map((entry) => entry.producer),
-				directory: options.directory,
-				...(primary.uniform === undefined ? {} : { uniform: primary.uniform }),
-			}
-		} catch (error) {
-			if (resolveCaptureExit(error) === 64)
-				rmSync(invocation.directory, { recursive: true, force: true })
-			throw error
-		} finally {
-			await invocation
-				.release()
-				.catch((error: unknown) =>
-					this.#stderr(`Capture cleanup failed: ${describeCaptureError(error)}\n`),
-				)
-		}
+		return await this.#hold((invocation) => this.#read(invocation))
 	}
 
 	/**
@@ -206,7 +140,89 @@ export class CapturePreflight implements CapturePreflightInterface {
 	 * ```
 	 */
 	async check(): Promise<CapturePreflightResult> {
-		const source = await this.read()
+		return await this.#hold((invocation) => this.#check(invocation))
+	}
+
+	async #hold<T>(action: (invocation: CaptureInvocationInterface) => Promise<T>): Promise<T> {
+		if (this.#options.invocation !== undefined) return await action(this.#options.invocation)
+		const invocation = new CaptureInvocation({
+			command: 'stale',
+			root: this.#options.root,
+			requests: this.#options.requests ?? CAPTURE_DEFAULTS.requests,
+			stdout: () => undefined,
+			stderr: this.#stderr,
+		})
+		invocation.attach()
+		const outcome = { usage: false }
+		try {
+			return await action(invocation)
+		} catch (error) {
+			outcome.usage = resolveCaptureExit(error) === CAPTURE_EXIT.usage
+			throw error
+		} finally {
+			await invocation
+				.release()
+				.catch((error: unknown) =>
+					this.#stderr(`Capture cleanup failed: ${describeCaptureError(error)}\n`),
+				)
+			if (outcome.usage)
+				attempt(() => rmSync(invocation.directory, { recursive: true, force: true }))
+		}
+	}
+
+	async #read(invocation: CaptureInvocationInterface): Promise<CaptureReaderSelection> {
+		const { root, config, selection } = this.#options
+		const loaded = await this.#load(config, invocation)
+		requireCaptureArgument(root, resolve(root, this.#options.journeys), '--journeys')
+		if (this.#options.checks !== undefined)
+			requireCaptureArgument(root, resolve(root, this.#options.checks), '--checks')
+		if (!isCapturePath(resolveCaptureRelative(root, config)))
+			throw new CaptureError('Reader config must be a contained repository path', {
+				code: 'USAGE',
+			})
+		requireCaptureSelection(
+			selection.selector,
+			[],
+			loaded.map((entry) => entry.project),
+			[],
+			selection.portfolio,
+		)
+		const primary = requireCaptureProjects(loaded.map((entry) => entry.project))
+		const standalone = resolveCaptureStandalone(
+			primary.standalone,
+			selection.selector,
+			selection.portfolio,
+		)
+		const options = buildCaptureIntegrityOptions(root, primary, standalone)
+		requireCaptureSelection(
+			selection.selector,
+			selection.variants ?? [],
+			loaded.map((entry) => entry.project),
+			readCaptureVariants(root, resolve(root, options.directory, CAPTURE_REGISTRY_FILE)),
+		)
+		const integrity = new CaptureIntegrity(options)
+		const population = await integrity.read(selection)
+		// A standalone root's producers belong to another wrapper, so only the primary population is mapped.
+		if (
+			standalone === undefined &&
+			population.entries.some(
+				(entry) => !loaded.some((candidate) => candidate.producer.project === entry.project),
+			)
+		)
+			throw new CaptureError('Authenticated destination has no actual wrapper project', {
+				code: 'HOST',
+			})
+		return {
+			integrity,
+			population,
+			variants: loaded.map((entry) => entry.producer),
+			directory: options.directory,
+			...(primary.uniform === undefined ? {} : { uniform: primary.uniform }),
+		}
+	}
+
+	async #check(invocation: CaptureInvocationInterface): Promise<CapturePreflightResult> {
+		const source = await this.#read(invocation)
 		const freshness = await source.integrity.check({
 			...this.#options.selection,
 			variants: [...new Set(source.population.entries.map((entry) => entry.variant))],
@@ -290,7 +306,7 @@ export class CapturePreflight implements CapturePreflightInterface {
 	// Discovers the wrapper through the consumer's own Vitest and keeps each project beside its producing viewport.
 	async #load(
 		config: string,
-		invocation: CaptureInvocation,
+		invocation: CaptureInvocationInterface,
 	): Promise<
 		ReadonlyArray<{ readonly project: CaptureProject; readonly producer: CaptureProducer }>
 	> {

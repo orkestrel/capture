@@ -2153,5 +2153,69 @@ describe('CaptureRunner', { timeout: FIXTURE_TIMEOUT }, () => {
 				fixture.destroy()
 			}
 		})
+
+		it('holds capture ownership during changed planning and returns exit 1 when interrupted before plan completes', async () => {
+			const fixture = new ComposedFixture({ core, server }, { committed: true })
+			try {
+				fixture.seed({ variants: ['light-1280'] })
+				fixture.write('src/mail/view.ts', '// mail\n')
+				const marker = resolve(fixture.root, fixture.requests, CAPTURE_OWNER_FILE)
+				const observation = { sawLock: false }
+				const planCode = await createCaptureRunner({
+					command: 'journey',
+					root: fixture.root,
+					config: fixture.config,
+					requests: fixture.requests,
+					argv: ['--changed', 'HEAD', '--plan', '--variant', 'light-1280'],
+					stdout: () => undefined,
+					stderr: () => undefined,
+					integrity: (options) => {
+						const inner = server.createCaptureIntegrity(options)
+						return {
+							changed: (ref) => {
+								observation.sawLock = existsSync(marker)
+								return inner.changed(ref)
+							},
+							read: (readOptions) => inner.read(readOptions),
+							stamp: (stageOptions) => inner.stamp(stageOptions),
+							check: (staleOptions) => inner.check(staleOptions),
+							lookup: (lookupOptions) => inner.lookup(lookupOptions),
+						}
+					},
+				}).execute()
+				expect(planCode).toBe(0)
+				expect(observation.sawLock).toBe(true)
+				expect(readCaptureHeld(fixture.root, fixture.requests)).toEqual([])
+
+				const stderr: string[] = []
+				const interruptedCode = await createCaptureRunner({
+					command: 'journey',
+					root: fixture.root,
+					config: fixture.config,
+					requests: fixture.requests,
+					argv: ['--changed', 'HEAD', '--plan', '--variant', 'light-1280'],
+					stdout: () => undefined,
+					stderr: (text) => stderr.push(text),
+					integrity: (options) => {
+						const inner = server.createCaptureIntegrity(options)
+						return {
+							changed: (ref) => {
+								process.emit('SIGINT', 'SIGINT')
+								return inner.changed(ref)
+							},
+							read: (readOptions) => inner.read(readOptions),
+							stamp: (stageOptions) => inner.stamp(stageOptions),
+							check: (staleOptions) => inner.check(staleOptions),
+							lookup: (lookupOptions) => inner.lookup(lookupOptions),
+						}
+					},
+				}).execute()
+				expect(interruptedCode).toBe(1)
+				expect(stderr.join('')).toContain('Runner interrupted')
+				expect(readCaptureHeld(fixture.root, fixture.requests)).toEqual([])
+			} finally {
+				fixture.destroy()
+			}
+		})
 	})
 })

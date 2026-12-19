@@ -1927,4 +1927,74 @@ describe('CaptureInvocation', { timeout: FIXTURE_TIMEOUT }, () => {
 			fixture.destroy()
 		}
 	})
+
+	it('deduplicates concurrent stop calls under custom async terminate without false unconfirmed errors', async () => {
+		const fixture = new InvocationFixture({ core, server })
+		const gate = Promise.withResolvers<boolean>()
+		const calls = { terminate: 0 }
+		const invocation = fixture.next({
+			terminate: async (child) => {
+				calls.terminate += 1
+				const proceed = await gate.promise
+				return proceed ? await child.stop() : false
+			},
+		})
+		invocation.prepare()
+		const log = resolve(invocation.directory, 'dedupe.log')
+		const execution = invocation.spawn([OUTPUT], log, false)
+		try {
+			await waitForCondition('dedupe child is ready', () =>
+				(fixture.scratch.read(log) ?? '').includes('ready'),
+			)
+			const firstRelease = invocation.release()
+			await waitForCondition('first terminate entered', () => calls.terminate === 1)
+			const secondRelease = invocation.release()
+			gate.resolve(true)
+			await expect(Promise.all([firstRelease, secondRelease])).resolves.toEqual([
+				undefined,
+				undefined,
+			])
+			await execution
+			expect(calls.terminate).toBe(1)
+			expect(readCaptureHeld(fixture.scratch.path, RUNNER_REQUESTS)).toEqual([])
+		} finally {
+			gate.resolve(true)
+			await invocation.release().catch(() => undefined)
+			await execution.catch(() => undefined)
+			fixture.destroy()
+		}
+	})
+
+	it('refuses prepare, publish, and spawn while ownership is retained by unconfirmed children', async () => {
+		const fixture = new InvocationFixture({ core, server })
+		const control = { allowStop: false }
+		const invocation = fixture.next({
+			terminate: async (child) => (control.allowStop ? await child.stop() : false),
+		})
+		invocation.prepare()
+		const log = resolve(invocation.directory, 'retained-guard.log')
+		const execution = invocation.spawn([OUTPUT], log, false)
+		try {
+			await waitForCondition('retained-guard child is ready', () =>
+				(fixture.scratch.read(log) ?? '').includes('ready'),
+			)
+			await expect(invocation.release()).rejects.toMatchObject({ code: 'STAGE' })
+			expect(() => invocation.prepare()).toThrow('retained by unconfirmed child')
+			expect(() => invocation.publish(createRequestFixture({ pid: process.pid }))).toThrow(
+				'retained by unconfirmed child',
+			)
+			await expect(invocation.spawn([OUTPUT], log, false)).rejects.toMatchObject({
+				code: 'STAGE',
+				message: expect.stringContaining('retained by unconfirmed child'),
+			})
+			control.allowStop = true
+			await expect(invocation.release()).resolves.toBeUndefined()
+			await execution
+		} finally {
+			control.allowStop = true
+			await invocation.release().catch(() => undefined)
+			await execution.catch(() => undefined)
+			fixture.destroy()
+		}
+	})
 })

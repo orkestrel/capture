@@ -46,7 +46,7 @@ import {
 	writeFileSync,
 } from 'node:fs'
 import { dirname, isAbsolute, matchesGlob, relative, resolve, sep } from 'node:path'
-import { isRecord, parseJSON } from '@orkestrel/contract'
+import { attempt, isRecord, parseJSON } from '@orkestrel/contract'
 import { PNG_SIGNATURE, matchesPNG } from '@orkestrel/image'
 import { executeSync } from '@orkestrel/process/server'
 import {
@@ -267,9 +267,10 @@ export class CaptureIntegrity implements CaptureIntegrityInterface {
 			throw new CaptureError('State request must name its resolved declaring case', {
 				code: 'SELECTION',
 			})
-		const evidence = this.#evidence(new Map())
+		const preSnapshots = new Map<string, CaptureFileSnapshot | undefined>()
+		const evidence = this.#evidence(preSnapshots)
 		this.#uniqueRegistry(evidence.registry.entries)
-		const before = this.#snapshot(options)
+		const before = this.#snapshot(options, preSnapshots)
 		const outcome = await options.execute()
 		const started = performance.now()
 		options.signal?.throwIfAborted()
@@ -1013,7 +1014,10 @@ export class CaptureIntegrity implements CaptureIntegrityInterface {
 		return files.toSorted()
 	}
 
-	#snapshot(options: CaptureStageOptions): CaptureSnapshot {
+	#snapshot(
+		options: CaptureStageOptions,
+		initial?: Map<string, CaptureFileSnapshot | undefined>,
+	): CaptureSnapshot {
 		const files = [
 			...new Set([
 				...this.#images(),
@@ -1025,6 +1029,9 @@ export class CaptureIntegrity implements CaptureIntegrityInterface {
 			]),
 		]
 		const snapshots = new Map<string, CaptureFileSnapshot | undefined>()
+		for (const path of [this.#options.manifest, this.#options.registry, this.#options.lookups]) {
+			if (initial?.has(path)) snapshots.set(path, initial.get(path))
+		}
 		const digests = new Map<string, CaptureDigest>()
 		return {
 			time: Date.now(),
@@ -1141,14 +1148,14 @@ export class CaptureIntegrity implements CaptureIntegrityInterface {
 		paths: Map<string, string>,
 	): CaptureRegistry {
 		try {
-			if (!existsSync(this.#path(this.#options.registry, paths)))
+			const { value: registry } = this.#readSnapshotJSON(this.#options.registry, snapshots, paths)
+			if (registry === undefined)
 				throw new CaptureError(
 					'Missing accepted registry; run the explicit complete-registry refresh',
 					{
 						code: 'EVIDENCE',
 					},
 				)
-			const registry = this.#json(this.#options.registry, paths)
 			requireCaptureVersion(registry, 'Registry', this.#options.registry, [
 				this.#options.registry,
 				this.#options.manifest,
@@ -1191,12 +1198,41 @@ export class CaptureIntegrity implements CaptureIntegrityInterface {
 		}
 	}
 
+	#readSnapshotJSON(
+		file: string,
+		snapshots: Map<string, CaptureFileSnapshot | undefined>,
+		paths: Map<string, string>,
+	): { readonly value: unknown; readonly digest: string | undefined } {
+		const path = this.#path(file, paths)
+		if (!existsSync(path)) {
+			snapshots.set(file, undefined)
+			return { value: undefined, digest: undefined }
+		}
+		const stat = statSync(path)
+		if (!stat.isFile())
+			throw new CaptureError(`Expected a physical file: ${file}`, { code: 'CONTAINMENT' })
+		const bytes = readFileSync(path)
+		const digest = this.#hash(bytes)
+		snapshots.set(file, {
+			file,
+			image: { digest, size: stat.size, modified: stat.mtimeMs },
+			changed: stat.ctimeMs,
+		})
+		const parsed: unknown = parseJSON(bytes.toString('utf8'))
+		if (!isRecord(parsed))
+			throw new CaptureError(`Invalid JSON document: ${file}`, { code: 'EVIDENCE' })
+		return { value: parsed, digest }
+	}
+
 	#evidence(snapshots: Map<string, CaptureFileSnapshot | undefined>): CaptureEvidence {
 		const paths = new Map<string, string>()
 		const registry = this.#registry(snapshots, paths)
-		const manifest = existsSync(this.#path(this.#options.manifest, paths))
-			? readCaptureManifest(this.#json(this.#options.manifest, paths), this.#options.manifest)
-			: undefined
+		const manifestRead = this.#readSnapshotJSON(this.#options.manifest, snapshots, paths)
+		const manifest =
+			manifestRead.value === undefined
+				? undefined
+				: readCaptureManifest(manifestRead.value, this.#options.manifest)
+		const manifestDigest = manifestRead.digest
 		if (manifest !== undefined) {
 			requireCaptureUnique(Object.keys(manifest.entries), 'manifest keys', true)
 			if (manifest.registry.digest !== computeRegistryDigest(manifest.registry))
@@ -1219,10 +1255,11 @@ export class CaptureIntegrity implements CaptureIntegrityInterface {
 					this.#path(path, paths)
 			}
 		}
-		const separate = existsSync(this.#path(this.#options.lookups, paths))
-			? readCaptureLookupJournal(this.#json(this.#options.lookups, paths), this.#options.lookups)
-			: undefined
-		const manifestDigest = this.#file(this.#options.manifest, snapshots, paths)?.image.digest
+		const lookupsRead = this.#readSnapshotJSON(this.#options.lookups, snapshots, paths)
+		const separate =
+			lookupsRead.value === undefined
+				? undefined
+				: readCaptureLookupJournal(lookupsRead.value, this.#options.lookups)
 		const current =
 			separate !== undefined && separate.manifest === manifestDigest
 				? readCaptureLookups(separate, this.#options.lookups)
@@ -1561,7 +1598,8 @@ export class CaptureIntegrity implements CaptureIntegrityInterface {
 			this.#path(temporary)
 			renameSync(path, target)
 		} finally {
-			if (existsSync(path)) rmSync(path)
+			if (existsSync(path) && attempt(() => this.#path(temporary)).success)
+				rmSync(path, { force: true })
 		}
 	}
 

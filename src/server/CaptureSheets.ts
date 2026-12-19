@@ -10,7 +10,8 @@ import type {
 	CaptureSheetsInterface,
 	CaptureWriteHandler,
 } from './types.js'
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
 import { attempt } from '@orkestrel/contract'
 import { composeRasters, isImageError } from '@orkestrel/image'
@@ -38,6 +39,7 @@ import {
 	splitCaptureSheets,
 	resolveCaptureExit,
 	requireCaptureArgument,
+	requireCaptureContained,
 } from './helpers.js'
 
 /**
@@ -94,26 +96,20 @@ export class CaptureSheets implements CaptureSheetsInterface {
 	 * ```
 	 */
 	async execute(): Promise<number> {
+		const { reader } = this.#options
+		const invocation = new CaptureInvocation({
+			command: 'stale',
+			root: reader.root,
+			requests: reader.requests ?? CAPTURE_DEFAULTS.requests,
+			stdout: () => undefined,
+			stderr: this.#stderr,
+		})
+		invocation.attach()
+		const outcome = { usage: false }
 		try {
-			const { reader } = this.#options
-			const invocation = new CaptureInvocation({
-				command: 'stale',
-				root: reader.root,
-				requests: reader.requests ?? CAPTURE_DEFAULTS.requests,
-				stdout: this.#stdout,
-				stderr: this.#stderr,
-			})
-			try {
-				invocation.prepare()
-				this.#output()
-			} finally {
-				await invocation
-					.release()
-					.catch((error: unknown) =>
-						this.#stderr(`Capture cleanup failed: ${describeCaptureError(error)}\n`),
-					)
-			}
-			const result = await new CapturePreflight(reader).check()
+			invocation.prepare()
+			this.#output()
+			const result = await new CapturePreflight({ ...reader, invocation }).check()
 			// Rows are paged, and a row too large for any page refused, from cell sizes before composing.
 			const pages = splitCaptureSheets(
 				splitCapturePages(this.#groups(result), CAPTURE_SHEET.pairs).map((pair) => {
@@ -149,43 +145,63 @@ export class CaptureSheets implements CaptureSheetsInterface {
 				this.#narrator.line(renderCaptureSheet(sheets.length, sheets.length))
 			}
 			const output = this.#output(result)
-			mkdirSync(output)
-			for (const sheet of sheets)
-				writeFileSync(resolve(output, sheet.file), encodeCapturePicture(sheet.picture))
-			const index: CaptureSheetIndex = {
-				...buildCaptureReaderReport(result),
-				sheets: sheets.map((sheet) => ({
-					file: sheet.file,
-					width: sheet.picture.width,
-					height: sheet.picture.height,
-					rows: sheet.rows.map((row) =>
-						row.groups.map((group) => ({
-							identity: group.identity,
-							cells: group.cells.map(({ picture, ...cell }) => ({
-								...cell,
-								displayed: { width: picture.width, height: picture.height },
+			const staging = `${output}.${randomUUID()}.tmp`
+			mkdirSync(staging)
+			try {
+				for (const sheet of sheets)
+					writeFileSync(resolve(staging, sheet.file), encodeCapturePicture(sheet.picture))
+				const index: CaptureSheetIndex = {
+					...buildCaptureReaderReport(result),
+					sheets: sheets.map((sheet) => ({
+						file: sheet.file,
+						width: sheet.picture.width,
+						height: sheet.picture.height,
+						rows: sheet.rows.map((row) =>
+							row.groups.map((group) => ({
+								identity: group.identity,
+								cells: group.cells.map(({ picture, ...cell }) => ({
+									...cell,
+									displayed: { width: picture.width, height: picture.height },
+								})),
 							})),
-						})),
-					),
-				})),
+						),
+					})),
+				}
+				writeFileSync(
+					resolve(staging, CAPTURE_SHEET_FILES.index),
+					`${JSON.stringify(index, undefined, 2)}\n`,
+				)
+				writeFileSync(
+					resolve(staging, CAPTURE_SHEET_FILES.notes),
+					`${this.#notes(result, sheets, output).join('\n')}\n`,
+				)
+				renameSync(staging, output)
+				this.#stdout(`${CAPTURE_REPORT_LINES.sheets} ${JSON.stringify(index)}\n`)
+			} finally {
+				if (
+					existsSync(staging) &&
+					attempt(() => requireCaptureContained(reader.root, staging)).success
+				) {
+					rmSync(staging, { recursive: true, force: true })
+				}
 			}
-			writeFileSync(
-				resolve(output, CAPTURE_SHEET_FILES.index),
-				`${JSON.stringify(index, undefined, 2)}\n`,
-			)
-			writeFileSync(
-				resolve(output, CAPTURE_SHEET_FILES.notes),
-				`${this.#notes(result, sheets, output).join('\n')}\n`,
-			)
-			this.#stdout(`${CAPTURE_REPORT_LINES.sheets} ${JSON.stringify(index)}\n`)
 			return result.issues.length > 0 ||
 				result.freshness.entries.some((entry) => entry.status !== 'current')
 				? CAPTURE_EXIT.failed
 				: CAPTURE_EXIT.passed
 		} catch (error) {
+			outcome.usage = resolveCaptureExit(error) === CAPTURE_EXIT.usage
 			this.#narrator.clear()
 			this.#stderr(`${describeCaptureError(error)}\n`)
 			return resolveCaptureExit(error)
+		} finally {
+			await invocation
+				.release()
+				.catch((error: unknown) =>
+					this.#stderr(`Capture cleanup failed: ${describeCaptureError(error)}\n`),
+				)
+			if (outcome.usage)
+				attempt(() => rmSync(invocation.directory, { recursive: true, force: true }))
 		}
 	}
 

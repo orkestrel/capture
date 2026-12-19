@@ -64,6 +64,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import {
 	existsSync,
 	globSync,
+	linkSync,
 	lstatSync,
 	mkdirSync,
 	readdirSync,
@@ -2473,7 +2474,10 @@ export function readCaptureRequest(options: CaptureRequestOptions): CaptureReque
 	)
 	if (!existsSync(file)) return undefined
 	const read = attempt(() => readFileSync(file, 'utf8'))
-	if (!read.success) throw buildCaptureRequestRefusal(file, read.error)
+	if (!read.success) {
+		if (isCodedError(read.error) && read.error.code === 'ENOENT') return undefined
+		throw buildCaptureRequestRefusal(file, read.error)
+	}
 	const parsed = parseJSON(read.value)
 	if (!isRecord(parsed)) throw buildCaptureRequestRefusal(file)
 	if (parsed.phase !== undefined)
@@ -3046,18 +3050,27 @@ export async function answerCaptureDiscovery(options: CaptureDiscoveryOptions): 
 		parsed.id,
 		CAPTURE_DISCOVERY.description,
 	)
-	const prior = existsSync(answer) ? parseJSON(readFileSync(answer, 'utf8')) : undefined
-	if (prior !== undefined && !(isRecord(prior) && prior.pid === process.pid))
+	const prior = attempt(() => readFileSync(answer, 'utf8'))
+	if (prior.success) {
+		const existing = parseJSON(prior.value)
+		if (!(isRecord(existing) && existing.pid === process.pid))
+			throw new CaptureError(`Discovery was already answered for this request: ${file}`, {
+				code: 'HOST',
+				context: { file },
+			})
+	} else if (!(isCodedError(prior.error) && prior.error.code === 'ENOENT')) {
 		throw new CaptureError(`Discovery was already answered for this request: ${file}`, {
 			code: 'HOST',
 			context: { file },
+			cause: prior.error,
 		})
+	}
 	// The projects travel as plain data; the runner reads and judges them, so one reader owns every refusal.
 	const mode = typeof parsed.mode === 'string' ? parsed.mode : undefined
 	const projects = await Promise.all(
 		options.projects.map((input) => resolveCaptureWrapperProject(input, mode)),
 	)
-	writeCaptureDocument(answer, {
+	const payload = `${JSON.stringify({
 		version: CAPTURE_VERSION,
 		id: parsed.id,
 		nonce: parsed.nonce,
@@ -3065,7 +3078,54 @@ export async function answerCaptureDiscovery(options: CaptureDiscoveryOptions): 
 		parent: options.ppid,
 		pid: process.pid,
 		projects,
-	})
+	})}\n`
+	mkdirSync(dirname(answer), { recursive: true })
+	const temporary = `${answer}.${randomUUID()}.tmp`
+	try {
+		writeFileSync(temporary, payload, { flag: 'wx', flush: true })
+		const linked = attempt(() => linkSync(temporary, answer))
+		if (!linked.success) {
+			const code = isCodedError(linked.error) ? linked.error.code : undefined
+			if (code === 'EEXIST') {
+				const reread = attempt(() => readFileSync(answer, 'utf8'))
+				const existing = reread.success ? parseJSON(reread.value) : undefined
+				if (!(isRecord(existing) && existing.pid === process.pid))
+					throw new CaptureError(`Discovery was already answered for this request: ${file}`, {
+						code: 'HOST',
+						context: { file },
+						...(reread.success ? {} : { cause: reread.error }),
+					})
+				renameSync(temporary, answer)
+			} else if (
+				code === 'ENOTSUP' ||
+				code === 'EOPNOTSUPP' ||
+				code === 'ENOSYS' ||
+				code === 'EXDEV' ||
+				(process.platform !== 'win32' && code === 'EPERM')
+			) {
+				const rechecked = attempt(() => readFileSync(answer, 'utf8'))
+				if (rechecked.success) {
+					const existing = parseJSON(rechecked.value)
+					if (!(isRecord(existing) && existing.pid === process.pid))
+						throw new CaptureError(`Discovery was already answered for this request: ${file}`, {
+							code: 'HOST',
+							context: { file },
+						})
+				} else if (!(isCodedError(rechecked.error) && rechecked.error.code === 'ENOENT')) {
+					throw new CaptureError(`Discovery was already answered for this request: ${file}`, {
+						code: 'HOST',
+						context: { file },
+						cause: rechecked.error,
+					})
+				}
+				renameSync(temporary, answer)
+			} else {
+				throw linked.error
+			}
+		}
+	} finally {
+		attempt(() => rmSync(temporary, { force: true }))
+	}
 	return true
 }
 
@@ -3196,17 +3256,22 @@ export function readCaptureProgress(
 			`Cannot read the progress file ${newest}: ${describeCaptureOutput(describeCaptureError(read.error))}`,
 			{ code: 'STAGE', cause: read.error, context: { file: newest } },
 		)
-	const events = read.value
-	const computed = computeProgress(events, now)
+	const initialEvents = read.value
+	const initialComputed = computeProgress(initialEvents, now)
 	const writers = new Map(
-		computed
+		initialComputed
 			.filter((run) => run.state === 'live')
 			.map((run) => [run.pid, isSafeInteger(run.pid) && run.pid > 0 ? alive(run.pid) : undefined]),
 	)
+	const reread = [...writers.values()].includes(false)
+		? attempt(() => extractProgressEvents(readFileSnapshot(resolve(root, newest)).toString('utf8')))
+		: undefined
+	const events = reread?.success === true ? reread.value : initialEvents
+	const computed = reread?.success === true ? computeProgress(events, now) : initialComputed
 	return {
 		file: newest,
 		runs: computed.map((run): ProgressRun => {
-			if (writers.get(run.pid) !== false) return run
+			if (run.state !== 'live' || writers.get(run.pid) !== false) return run
 			// An interrupted run wrote no end line, so its clock stops at the time of its last line.
 			const own = events.filter((event) => event.pid === run.pid)
 			const init = own.findLast((event): event is ProgressInitEvent => event.event === 'init')
@@ -3312,19 +3377,22 @@ export function readCaptureActiveRequest(
 	const directory = resolve(root, requests)
 	const listed = attempt(() => readdirSync(directory))
 	if (!listed.success) return { holders: [] }
+	const liveness = new Map<number, boolean | undefined>()
 	const entries = listed.value
 		.flatMap((name) => {
 			const pid = readCaptureRequestOwner(name)
 			if (pid === undefined) return []
-			const inspected = alive(pid)
+			const inspected = liveness.has(pid) ? liveness.get(pid) : alive(pid)
+			liveness.set(pid, inspected)
 			if (inspected === false) return []
 			return [{ name, pid, inspected: inspected === true }]
 		})
 		.toSorted((left, right) => left.pid - right.pid || left.name.localeCompare(right.name))
-	const holders: readonly CaptureHolder[] = entries.map(({ pid, inspected }) => ({
-		pid,
-		inspected,
-	}))
+	const holders: readonly CaptureHolder[] = [
+		...new Map(
+			entries.map((entry) => [entry.pid, { pid: entry.pid, inspected: entry.inspected }]),
+		).values(),
+	]
 	const parsedRequests = entries
 		.filter((entry) => !entry.name.endsWith('.tmp'))
 		.flatMap((entry) => {

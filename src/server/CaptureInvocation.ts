@@ -84,6 +84,7 @@ export class CaptureInvocation implements CaptureInvocationInterface {
 	readonly #controller = new AbortController()
 	readonly #children = new Set<DuplexInterface>()
 	readonly #unconfirmed = new Set<number>()
+	readonly #stopping = new Map<DuplexInterface, Promise<boolean>>()
 	readonly #launches: string[] = []
 	readonly #interrupt = this.#abort.bind(this)
 	readonly #request: string
@@ -182,6 +183,7 @@ export class CaptureInvocation implements CaptureInvocationInterface {
 	}
 
 	prepare(): void {
+		this.#requireNotRetained()
 		const requests = resolve(this.#options.root, this.#options.requests)
 		attempt(() => mkdirSync(requests, { recursive: true }))
 		this.#claim()
@@ -209,6 +211,7 @@ export class CaptureInvocation implements CaptureInvocationInterface {
 	}
 
 	publish(request: CaptureRequest | CaptureDiscoveryRequest): void {
+		this.#requireNotRetained()
 		this.#claim()
 		writeFileSync(`${this.#request}.tmp`, `${JSON.stringify(request)}\n`)
 		renameSync(`${this.#request}.tmp`, this.#request)
@@ -238,6 +241,7 @@ export class CaptureInvocation implements CaptureInvocationInterface {
 		capture: boolean,
 		deadline?: number,
 	): Promise<CaptureExecutionResult> {
+		this.#requireNotRetained()
 		this.signal.throwIfAborted()
 		const timeout =
 			deadline === undefined ? undefined : createTimeout({ ms: deadline, signal: this.signal })
@@ -346,7 +350,26 @@ export class CaptureInvocation implements CaptureInvocationInterface {
 		)
 	}
 
-	async #stop(child: DuplexInterface): Promise<boolean> {
+	#requireNotRetained(): void {
+		if (this.#unconfirmed.size > 0)
+			throw new CaptureError(
+				`Capture ownership is retained by unconfirmed child process ${[...this.#unconfirmed].join(', ')}`,
+				{ code: 'STAGE' },
+			)
+	}
+
+	#stop(child: DuplexInterface): Promise<boolean> {
+		const active = this.#stopping.get(child)
+		if (active !== undefined) return active
+		if (!this.#children.has(child)) return Promise.resolve(true)
+		const stopping = this.#stopChild(child).finally(() => {
+			this.#stopping.delete(child)
+		})
+		this.#stopping.set(child, stopping)
+		return stopping
+	}
+
+	async #stopChild(child: DuplexInterface): Promise<boolean> {
 		if (child.pid !== undefined) this.#unconfirmed.add(child.pid)
 		const confirmed = await (this.#options.terminate === undefined
 			? child.stop()

@@ -4148,9 +4148,73 @@ describe('answerCaptureDiscovery', () => {
 					projects: [PROJECT],
 				}),
 			)
-			expect(failure).toMatchObject({ code: 'HOST' })
-			expect(failure instanceof Error ? failure.message : '').toContain('already answered')
+			expect(failure).toMatchObject({
+				code: 'HOST',
+				message: expect.stringContaining('already answered'),
+			})
 			expect(scratch.read('requests/runs/run-1/description.json')).toBe(prior)
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('refuses overwriting an answer written by another process while project resolution is pending', async () => {
+		const scratch = createScratch({ prefix: 'answer-race-' })
+		const gate = Promise.withResolvers<void>()
+		try {
+			scratch.write(
+				`requests/selection-${String(PPID)}.json`,
+				JSON.stringify(createCaptureDiscoveryRequest(PPID, ARGV, CONFIG)),
+			)
+			const prior = JSON.stringify({ pid: process.pid + 1, projects: [] })
+			const pending = answerCaptureDiscovery({
+				ppid: PPID,
+				argv: ARGV,
+				directory: resolve(scratch.path, 'requests'),
+				config: CONFIG,
+				projects: [
+					async () => {
+						await gate.promise
+						return PROJECT
+					},
+				],
+			})
+			scratch.write('requests/runs/run-1/description.json', prior)
+			gate.resolve()
+			const failure = await readCaptureRejection(pending)
+			expect(failure).toMatchObject({
+				code: 'HOST',
+				message: expect.stringContaining('already answered'),
+			})
+			expect(scratch.read('requests/runs/run-1/description.json')).toBe(prior)
+		} finally {
+			gate.resolve()
+			scratch.destroy()
+		}
+	})
+
+	it('refuses overwriting a malformed existing answer file and preserves its bytes', async () => {
+		const scratch = createScratch({ prefix: 'answer-corrupt-' })
+		try {
+			scratch.write(
+				`requests/selection-${String(PPID)}.json`,
+				JSON.stringify(createCaptureDiscoveryRequest(PPID, ARGV, CONFIG)),
+			)
+			scratch.write('requests/runs/run-1/description.json', '{')
+			const failure = await readCaptureRejection(
+				answerCaptureDiscovery({
+					ppid: PPID,
+					argv: ARGV,
+					directory: resolve(scratch.path, 'requests'),
+					config: CONFIG,
+					projects: [PROJECT],
+				}),
+			)
+			expect(failure).toMatchObject({
+				code: 'HOST',
+				message: expect.stringContaining('already answered'),
+			})
+			expect(scratch.read('requests/runs/run-1/description.json')).toBe('{')
 		} finally {
 			scratch.destroy()
 		}
@@ -5325,6 +5389,60 @@ describe('progress and narration helpers', () => {
 				server.readCaptureActiveRequest(scratch.path, CAPTURE_DEFAULTS.requests, () => false)
 					.holders,
 			).toEqual([])
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('deduplicates active holders and probes liveness once when .json and .json.tmp coexist for one pid', () => {
+		const scratch = createScratch({ prefix: 'progress-dedupe-' })
+		try {
+			scratch.write(`${CAPTURE_DEFAULTS.requests}/selection-4242.json`, '{}')
+			scratch.write(`${CAPTURE_DEFAULTS.requests}/selection-4242.json.tmp`, '{}')
+			const calls = { probes: 0 }
+			const active = server.readCaptureActiveRequest(
+				scratch.path,
+				CAPTURE_DEFAULTS.requests,
+				() => {
+					calls.probes += 1
+					return true
+				},
+			)
+			expect(active.holders).toEqual([{ pid: 4242, inspected: true }])
+			expect(calls.probes).toBe(1)
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('re-reads progress once after a writer reports exited so a run that just appended end reads passed', () => {
+		const scratch = createScratch({ prefix: 'progress-reread-' })
+		try {
+			const file = `${CAPTURE_DEFAULTS.requests}/runs/run-1/selected.progress.jsonl`
+			const init = JSON.stringify({
+				event: 'init',
+				version: 2,
+				wall: 1000,
+				bail: 1,
+				time: 0,
+				pid: 4242,
+			})
+			scratch.write(file, `${init}\n`)
+			const progress = readCaptureProgress(scratch.path, CAPTURE_DEFAULTS.requests, 2000, () => {
+				scratch.write(
+					file,
+					`${init}\n${JSON.stringify({
+						event: 'end',
+						reason: 'passed',
+						overhead: 1,
+						unhandled: [],
+						time: 20,
+						pid: 4242,
+					})}\n`,
+				)
+				return false
+			})
+			expect(progress.runs).toMatchObject([{ pid: 4242, state: 'passed' }])
 		} finally {
 			scratch.destroy()
 		}

@@ -2197,4 +2197,123 @@ describe('CaptureIntegrity registry reading', { timeout: FIXTURE_TIMEOUT }, () =
 			fixture.destroy()
 		}
 	})
+
+	it('rejects a manifest replaced between evidence parsing and pre-execution snapshot instead of overwriting it', async () => {
+		const fixture = await IntegrityFixture.current({ core, server })
+		try {
+			const originalText = fixture.read(fixture.options.manifest).toString('utf8')
+			const original = readCaptureManifest(parseJSON(originalText), fixture.options.manifest)
+			const updated = JSON.stringify(
+				buildCaptureManifestDocument({
+					...original,
+					entries: Object.fromEntries(
+						Object.entries(original.entries).map(([key, stamp], index) =>
+							index === 0 ? [key, { ...stamp, time: '2026-12-19T12:00:00.000Z' }] : [key, stamp],
+						),
+					),
+				}),
+			)
+			const race = { mutated: false }
+			const engine = new CaptureIntegrity({
+				...fixture.options,
+				hash: (bytes) => {
+					const digest = computeCaptureHash(bytes)
+					if (!race.mutated && Buffer.from(bytes).toString('utf8') === originalText) {
+						race.mutated = true
+						const temporary = `${fixture.options.manifest}.race.tmp`
+						fixture.write(temporary, updated)
+						renameSync(
+							resolve(fixture.root, temporary),
+							resolve(fixture.root, fixture.options.manifest),
+						)
+					}
+					return digest
+				},
+			})
+			const stage = fixture.stage({ selector: 'pages:mail', state: 'mail-screen', case: MAIL })
+			await expect(engine.stamp(stage)).rejects.toMatchObject({
+				code: 'STAGE',
+				message: expect.stringContaining(
+					`Evidence changed during the stage: ${fixture.options.manifest}`,
+				),
+			})
+			expect(race.mutated).toBe(true)
+			expect(fixture.read(fixture.options.manifest).toString('utf8')).toBe(updated)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('rejects a registry replaced between evidence parsing and pre-execution snapshot instead of accepting it', async () => {
+		const fixture = await IntegrityFixture.current({ core, server })
+		try {
+			const originalManifest = fixture.read(fixture.options.manifest).toString('utf8')
+			const originalRegistry = fixture.read(fixture.options.registry).toString('utf8')
+			const updatedRegistry = `${originalRegistry} `
+			const race = { mutated: false }
+			const engine = new CaptureIntegrity({
+				...fixture.options,
+				hash: (bytes) => {
+					const digest = computeCaptureHash(bytes)
+					if (!race.mutated && Buffer.from(bytes).toString('utf8') === originalManifest) {
+						race.mutated = true
+						const temporary = `${fixture.options.registry}.race.tmp`
+						fixture.write(temporary, updatedRegistry)
+						renameSync(
+							resolve(fixture.root, temporary),
+							resolve(fixture.root, fixture.options.registry),
+						)
+					}
+					return digest
+				},
+			})
+			const stage = fixture.stage({ selector: 'pages:mail', state: 'mail-screen', case: MAIL })
+			await expect(engine.stamp(stage)).rejects.toMatchObject({
+				code: 'STAGE',
+				message: expect.stringContaining(
+					`Evidence changed during the stage: ${fixture.options.registry}`,
+				),
+			})
+			expect(race.mutated).toBe(true)
+			expect(fixture.read(fixture.options.registry).toString('utf8')).toBe(updatedRegistry)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('rejects a lookup journal created between evidence checking and pre-execution snapshot', async () => {
+		const fixture = await IntegrityFixture.current({ core, server })
+		try {
+			const originalManifest = readCaptureManifest(
+				parseJSON(fixture.read(fixture.options.manifest).toString('utf8')),
+				fixture.options.manifest,
+			)
+			const runFile = originalManifest.lookups[0]?.run.file
+			if (runFile === undefined) throw new Error('Expected seeded manifest lookup run file')
+			const runText = fixture.read(runFile).toString('utf8')
+			rmSync(resolve(fixture.root, fixture.options.lookups), { force: true })
+			const race = { mutated: false }
+			const engine = new CaptureIntegrity({
+				...fixture.options,
+				hash: (bytes) => {
+					const digest = computeCaptureHash(bytes)
+					if (!race.mutated && Buffer.from(bytes).toString('utf8') === runText) {
+						race.mutated = true
+						fixture.write(fixture.options.lookups, '{}\n')
+					}
+					return digest
+				},
+			})
+			const stage = fixture.stage({ selector: 'pages:mail', state: 'mail-screen', case: MAIL })
+			await expect(engine.stamp(stage)).rejects.toMatchObject({
+				code: 'STAGE',
+				message: expect.stringContaining(
+					`Evidence changed during the stage: ${fixture.options.lookups}`,
+				),
+			})
+			expect(race.mutated).toBe(true)
+		} finally {
+			fixture.destroy()
+		}
+	})
 })

@@ -8,6 +8,7 @@ import {
 	createCapturePreflight,
 	decodeCapturePicture,
 	readCaptureReaderArguments,
+	CaptureInvocation,
 	CAPTURE_OWNER_FILE,
 	CAPTURE_DEFAULTS,
 } from '@src/server'
@@ -930,6 +931,59 @@ describe('CapturePreflight wrapper refusals', { timeout: FIXTURE_TIMEOUT }, () =
 			await fixture.run('preflight', args)
 			expect(process.env[FLAG]).toBeUndefined()
 		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('holds capture ownership through check, artifacts, and host checks and releases afterwards', async () => {
+		const fixture = new ReaderFixture({ core, server })
+		try {
+			fixture.seed()
+			await fixture.capture({ selector: 'pages:mail', variants: ['light-390'], picture: true })
+			const marker = resolve(fixture.root, CAPTURE_DEFAULTS.requests, CAPTURE_OWNER_FILE)
+			const observed = resolve(fixture.root, 'tmp/owner-observed.txt')
+			fixture.write(
+				'tmp/owner-check.mjs',
+				`import { existsSync, writeFileSync } from 'node:fs'\nexport const CAPTURE_CHECKS = [() => { writeFileSync(${JSON.stringify(observed)}, String(existsSync(${JSON.stringify(marker)}))); return [] }]\n`,
+			)
+			const { reader } = readCaptureReaderArguments(
+				['pages:mail', '--variant', 'light-390', '--checks', 'tmp/owner-check.mjs'],
+				fixture.root,
+				{ config: READER_CONFIG, journeys: READER_JOURNEYS },
+			)
+			await createCapturePreflight(reader).check()
+			expect(fixture.read('tmp/owner-observed.txt').toString('utf8')).toBe('true')
+			expect(readCaptureHeld(fixture.root, CAPTURE_DEFAULTS.requests)).toEqual([])
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('reuses a caller-supplied invocation without attaching or releasing it', async () => {
+		const fixture = new ReaderFixture({ core, server })
+		const invocation = new CaptureInvocation({
+			command: 'stale',
+			root: fixture.root,
+			requests: CAPTURE_DEFAULTS.requests,
+			stdout: () => undefined,
+			stderr: () => undefined,
+		})
+		try {
+			fixture.seed()
+			await fixture.capture({ selector: 'pages:mail', variants: ['light-390'], picture: true })
+			invocation.attach()
+			invocation.prepare()
+			const marker = resolve(fixture.root, CAPTURE_DEFAULTS.requests, CAPTURE_OWNER_FILE)
+			const { reader } = readCaptureReaderArguments(
+				['pages:mail', '--variant', 'light-390'],
+				fixture.root,
+				{ config: READER_CONFIG, journeys: READER_JOURNEYS },
+			)
+			await createCapturePreflight({ ...reader, invocation }).check()
+			expect(existsSync(marker)).toBe(true)
+			expect(readCaptureHeld(fixture.root, CAPTURE_DEFAULTS.requests)).toEqual([CAPTURE_OWNER_FILE])
+		} finally {
+			await invocation.release()
 			fixture.destroy()
 		}
 	})

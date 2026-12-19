@@ -75,7 +75,7 @@ import {
 	inspectProcess,
 	killTree,
 } from '@orkestrel/process/server'
-import type { MatrixCase, MatrixSubject, StateScenario } from '@orkestrel/test'
+import type { MatrixCase, MatrixSubject, StateScenario, TLACase } from '@orkestrel/test'
 import {
 	buildMatrixSubjects,
 	retryUntil,
@@ -6317,3 +6317,143 @@ export function buildInvocationScenarios(
 		},
 	]
 }
+
+/** Holds the absolute path to this checkout root. */
+export const PACKAGE_ROOT = CAPTURE_WORKSPACE_ROOT
+
+/** Holds the absolute path to the tracked TLA-ts concurrency specifications. */
+export const TLA_DIRECTORY = resolve(PACKAGE_ROOT, 'tests', 'fixtures', 'tla')
+
+/** Holds the tracked TLA-ts concurrency models, tight state budgets, and planted pure-deletion controls. */
+export const TLA_CASES: readonly TLACase[] = Object.freeze([
+	Object.freeze({
+		name: 'captureDiscoveryAnswer',
+		subjects: Object.freeze(['src/server/helpers.ts']),
+		deadlock: false,
+		states: 20,
+		invariants: Object.freeze(['atMostOneAnswerWriter']),
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'atMostOneAnswerWriter',
+				from: "export function firstCommit(): void {\n\tif (state.firstPhase !== 'checked') return\n\tif (state.answerState !== 'empty') {\n\t\tstate.firstPhase = 'refused'\n\t\treturn\n\t}",
+				to: "export function firstCommit(): void {\n\tif (state.firstPhase !== 'checked') return",
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'captureFollowerLifecycle',
+		subjects: Object.freeze(['src/server/CaptureFollower.ts']),
+		deadlock: false,
+		states: 36,
+		invariants: Object.freeze([
+			'singleActiveFollower',
+			'requestMatchesTailedFile',
+			'reinitializedWriterNotDead',
+		]),
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'singleActiveFollower',
+				from: 'export function enterFollow(): void {\n\tif (state.activeCalls >= 2) return\n\tif (state.activeCalls > 0) return',
+				to: 'export function enterFollow(): void {\n\tif (state.activeCalls >= 2) return',
+			}),
+			Object.freeze({
+				target: 'requestMatchesTailedFile',
+				from: "export function refreshRequestLabel(): void {\n\tif (state.activeCalls !== 1 || state.requestOnDisk !== 'rest') return\n\tif (state.tailingStage !== 'rest') return",
+				to: "export function refreshRequestLabel(): void {\n\tif (state.activeCalls !== 1 || state.requestOnDisk !== 'rest') return",
+			}),
+			Object.freeze({
+				target: 'reinitializedWriterNotDead',
+				from: "\tstate.initGeneration = 'secondLive'\n\tstate.writerDead = false",
+				to: "\tstate.initGeneration = 'secondLive'",
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'captureInvocationStop',
+		subjects: Object.freeze(['src/server/CaptureInvocation.ts']),
+		deadlock: false,
+		states: 12,
+		invariants: Object.freeze([
+			'stopCalledAtMostOnce',
+			'retainedBlocksReuse',
+			'confirmedStopClearsUnconfirmed',
+		]),
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'stopCalledAtMostOnce',
+				from: 'export function requestStop(): void {\n\tif (!state.childLive) return\n\tif (state.stopping) return',
+				to: 'export function requestStop(): void {\n\tif (!state.childLive) return',
+			}),
+			Object.freeze({
+				target: 'retainedBlocksReuse',
+				from: "\tif (state.ownerState !== 'retained') return\n\tif (state.unconfirmedCount > 0) return\n\tstate.ownerState = 'held'",
+				to: "\tif (state.ownerState !== 'retained') return\n\tstate.ownerState = 'held'",
+			}),
+			Object.freeze({
+				target: 'confirmedStopClearsUnconfirmed',
+				from: '\tstate.childLive = false\n\tstate.unconfirmedCount = 0',
+				to: '\tstate.childLive = false',
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'captureManifestSnapshot',
+		subjects: Object.freeze(['src/server/CaptureIntegrity.ts']),
+		deadlock: false,
+		states: 12,
+		invariants: Object.freeze(['manifestSnapshotMatchesParsed']),
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'manifestSnapshotMatchesParsed',
+				from: "\tif (state.preSnapshotVersion !== 'none') {\n\t\tstate.manifestSnapshotVersion = state.preSnapshotVersion\n\t\treturn\n\t}\n",
+				to: '',
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'captureProgressRead',
+		subjects: Object.freeze(['src/server/helpers.ts']),
+		deadlock: false,
+		states: 26,
+		invariants: Object.freeze(['finishedWriterNeverInterrupted']),
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'finishedWriterNeverInterrupted',
+				from: "\tif (state.writerPhase === 'endedAndExited') {\n\t\tstate.progressReading = 'passed'\n\t\treturn\n\t}",
+				to: '',
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'captureReaderLockScope',
+		subjects: Object.freeze([
+			'src/server/CapturePreflight.ts',
+			'src/server/CaptureSheets.ts',
+			'src/server/CaptureRunner.ts',
+		]),
+		deadlock: false,
+		states: 192,
+		invariants: Object.freeze([
+			'lockHeldDuringPreflightAndSheets',
+			'noDanglingStagingOnFailure',
+			'lockHeldDuringChangedPlan',
+		]),
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'lockHeldDuringPreflightAndSheets',
+				from: "\tif (state.preflightMode === 'check') return\n",
+				to: '',
+			}),
+			Object.freeze({
+				target: 'noDanglingStagingOnFailure',
+				from: "\tstate.sheetsPhase = 'failed'\n\tstate.outputDirectory = 'absent'\n\tstate.lockHolder = 'none'",
+				to: "\tstate.sheetsPhase = 'failed'\n\tstate.lockHolder = 'none'",
+			}),
+			Object.freeze({
+				target: 'lockHeldDuringChangedPlan',
+				from: "\tif (state.planPhase === 'discovery' || state.planPhase === 'planning') return\n",
+				to: '',
+			}),
+		]),
+	}),
+])

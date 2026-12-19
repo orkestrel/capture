@@ -1712,7 +1712,8 @@ export interface CapturePicture {
  * `CAPTURE_CHECKS` list of frame readers. The reader loads it through the runtime's own module
  * loader by the module's file URL, so a TypeScript module needs a Node that strips types.
  * `requests` is the repository-relative directory that holds the discovery request; default:
- * `CAPTURE_DEFAULTS.requests`.
+ * `CAPTURE_DEFAULTS.requests`. `invocation`, when supplied, reuses that caller-owned invocation
+ * without attaching or releasing it.
  * `deadline` bounds the discovery child in milliseconds; default: `CAPTURE_DISCOVERY.deadline`.
  * `stdout` receives the report line and `stderr` each refusal; default: the process streams.
  *
@@ -1735,6 +1736,7 @@ export interface CaptureReaderOptions {
 	readonly journeys: string
 	readonly checks?: string
 	readonly requests?: string
+	readonly invocation?: CaptureInvocationInterface
 	readonly deadline?: number
 	readonly stdout?: CaptureWriteHandler
 	readonly stderr?: CaptureWriteHandler

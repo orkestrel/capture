@@ -19,7 +19,7 @@ import type {
 import { closeSync, existsSync, openSync, readSync, statSync, watch } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { attempt, isSafeInteger } from '@orkestrel/contract'
+import { attempt, isCodedError, isSafeInteger } from '@orkestrel/contract'
 import { createNDJSONParser } from '@orkestrel/ndjson'
 import { inspectProcess } from '@orkestrel/process/server'
 import { computeProgressSpans, extractProgressEvents } from '@orkestrel/test/server'
@@ -100,6 +100,7 @@ export class CaptureFollower implements CaptureFollowerInterface {
 	#ended = false
 	#writerDead = false
 	#sawHolder = false
+	readonly #active = new Set<symbol>()
 
 	/**
 	 * Binds the workspace, request directory, output stream, and incremental read interval.
@@ -124,22 +125,26 @@ export class CaptureFollower implements CaptureFollowerInterface {
 	}
 
 	async follow(): Promise<number> {
-		const { root, requests, signal } = this.#options
-		this.#resetFileState()
-		this.#file = undefined
-		this.#request = undefined
-		this.#sawHolder = false
-		const initial = readCaptureActiveRequest(root, requests, this.#alive)
-		const existing = collectCaptureProgressFiles(root, requests)
-		if (initial.holders.length === 0 && existing.length === 0) {
-			const runs = resolve(root, requests, CAPTURE_RUNS_DIRECTORY)
-			throw new CaptureError(
-				`No stage has written a progress file under ${resolveCaptureRelative(root, runs)}; run a journey, frames, or registry command first`,
-				{ code: 'STAGE', context: { directory: resolveCaptureRelative(root, runs) } },
-			)
-		}
-		if (initial.holders.length > 0) this.#sawHolder = true
+		if (this.#active.size > 0)
+			throw new CaptureError('Capture follower is already active', { code: 'STAGE' })
+		const token = Symbol('follow')
+		this.#active.add(token)
 		try {
+			const { root, requests, signal } = this.#options
+			this.#resetFileState()
+			this.#file = undefined
+			this.#request = undefined
+			this.#sawHolder = false
+			const initial = readCaptureActiveRequest(root, requests, this.#alive)
+			const existing = collectCaptureProgressFiles(root, requests)
+			if (initial.holders.length === 0 && existing.length === 0) {
+				const runs = resolve(root, requests, CAPTURE_RUNS_DIRECTORY)
+				throw new CaptureError(
+					`No stage has written a progress file under ${resolveCaptureRelative(root, runs)}; run a journey, frames, or registry command first`,
+					{ code: 'STAGE', context: { directory: resolveCaptureRelative(root, runs) } },
+				)
+			}
+			if (initial.holders.length > 0) this.#sawHolder = true
 			for (;;) {
 				signal?.throwIfAborted()
 				const active = readCaptureActiveRequest(root, requests, this.#alive)
@@ -157,9 +162,18 @@ export class CaptureFollower implements CaptureFollowerInterface {
 					this.#finish()
 					return CAPTURE_EXIT.passed
 				}
+				if (
+					active.request !== undefined &&
+					active.file !== undefined &&
+					active.file !== this.#file &&
+					(this.#ended || this.#writerDead)
+				) {
+					continue
+				}
 				await this.#wait(this.#watchTargets(), this.#interval, signal)
 			}
 		} finally {
+			this.#active.delete(token)
 			this.#narrator.clear()
 		}
 	}
@@ -204,7 +218,7 @@ export class CaptureFollower implements CaptureFollowerInterface {
 				this.#switch(active.file, active.request)
 				return
 			}
-			this.#request = active.request
+			if (active.file === this.#file) this.#request = active.request
 			return
 		}
 		if (this.#file === undefined) {
@@ -252,6 +266,7 @@ export class CaptureFollower implements CaptureFollowerInterface {
 			}
 		})
 		if (!read.success) {
+			if (isCodedError(read.error) && read.error.code === 'ENOENT') return
 			if (read.error instanceof CaptureError) throw read.error
 			throw new CaptureError(
 				`Cannot read the progress file ${this.#file}: ${describeCaptureOutput(describeCaptureError(read.error))}`,
@@ -359,6 +374,7 @@ export class CaptureFollower implements CaptureFollowerInterface {
 			this.#unhandled = []
 			this.#cancel = undefined
 			this.#ended = false
+			this.#writerDead = false
 		} else if (event.event === 'start') {
 			for (const spec of event.specifications) this.#ensureProject(spec.project).modules += 1
 		} else if (event.event === 'collected') {
@@ -562,7 +578,6 @@ export class CaptureFollower implements CaptureFollowerInterface {
 			signal: controller.signal,
 		})
 		const timer = setTimeout(() => settled.resolve(), interval)
-		timer.unref()
 		try {
 			await settled.promise
 		} finally {

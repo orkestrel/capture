@@ -205,8 +205,6 @@ export class CaptureRunner implements CaptureRunnerInterface {
 			this.#case(requireCaptureProjects(projects), parsed.case, parsed.selector)
 		}
 		if (command !== 'stale' && parsed.changed !== undefined) {
-			await invocation.release()
-			invocation.attach()
 			return await this.#changed(invocation, invocations, reports, command, parsed, projects)
 		}
 		return command === 'stale'
@@ -259,6 +257,7 @@ export class CaptureRunner implements CaptureRunnerInterface {
 		const { root, requests } = this.#options
 		const primary = requireCaptureProjects(projects)
 		const plan = this.#changes(parsed, primary)
+		if (discovery.interrupted) throw new CaptureError('Runner interrupted', { code: 'STAGE' })
 		for (const change of plan.changes) this.#stdout(`CHANGE ${JSON.stringify(change)}\n`)
 		const commands = plan.owners.map((owner) => renderCaptureCommand(command, parsed, owner, root))
 		const shared = plan.changes.filter((change) => change.classification === 'shared')
@@ -289,6 +288,7 @@ export class CaptureRunner implements CaptureRunnerInterface {
 			if (parsed.case !== undefined) this.#case(primary, parsed.case, owner)
 			if (parsed.plan) await this.#resolve(this.#integrity(primary), parsed, owner, variants)
 		}
+		if (discovery.interrupted) throw new CaptureError('Runner interrupted', { code: 'STAGE' })
 		if (parsed.plan) {
 			this.#stdout(
 				`SUMMARY ${JSON.stringify({ run: [], passed: [], failed: [], notrun: plan.owners, reason: '--plan starts no execution child' })}\n`,
@@ -296,6 +296,8 @@ export class CaptureRunner implements CaptureRunnerInterface {
 			reports.push(...commands)
 			return CAPTURE_EXIT.passed
 		}
+		await discovery.release()
+		discovery.attach()
 		const outcomes: CaptureOwnerOutcome[] = []
 		// The NEXT lines each failed owner's run recorded, in owner order.
 		const recorded: string[] = []
@@ -313,21 +315,21 @@ export class CaptureRunner implements CaptureRunnerInterface {
 			const owned = { ...parsed, selector: owner }
 			const lines: string[] = []
 			try {
+				if (discovery.interrupted) break
 				// A refusal before execution, an unusable request directory included, fails this owner alone.
-				const code = await Promise.resolve()
-					.then(async () => {
-						invocation.prepare()
-						return await this.#run(invocation, command, owned, projects, lines)
-					})
-					.catch((error: unknown) => {
-						// A version refusal holds for every owner, so it ends the changed run.
-						if (matchesCaptureVersionRefusal(error)) throw error
-						this.#stderr(`${describeCaptureError(error)}\n`)
-						// A refusal before the owner's stage report recorded no line, so its condition names one.
-						if (lines.length === 0)
-							lines.push(...this.#recover(error, owned, owner, false, projects))
-						return resolveCaptureExit(error)
-					})
+				const settled = await settle(() => {
+					invocation.prepare()
+					return this.#run(invocation, command, owned, projects, lines)
+				})
+				if (isFailure(settled)) {
+					// A version refusal holds for every owner, so it ends the changed run.
+					if (matchesCaptureVersionRefusal(settled.error)) throw settled.error
+					this.#stderr(`${describeCaptureError(settled.error)}\n`)
+					// A refusal before the owner's stage report recorded no line, so its condition names one.
+					if (lines.length === 0)
+						lines.push(...this.#recover(settled.error, owned, owner, false, projects))
+				}
+				const code = isSuccess(settled) ? settled.value : resolveCaptureExit(settled.error)
 				if (code !== CAPTURE_EXIT.passed) recorded.push(...lines)
 				outcomes.push({
 					owner,

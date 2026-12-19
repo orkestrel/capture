@@ -2,9 +2,11 @@ import * as core from '@src/core'
 import * as server from '@src/server'
 import { existsSync, mkdirSync, renameSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { isRecord } from '@orkestrel/contract'
+import { isRecord, parseJSON } from '@orkestrel/contract'
 import { createScratch, supportsDirectoryLinks } from '@orkestrel/test/server'
 import {
+	CAPTURE_DEFAULTS,
+	CAPTURE_OWNER_FILE,
 	CAPTURE_SHEET,
 	CaptureSheets,
 	composeCapturePictures,
@@ -553,6 +555,106 @@ describe('CaptureSheets over a real wrapper and real frames', { timeout: FIXTURE
 			const actualBytes = fixture.read('tmp/flat-sheets/sheet-001.png')
 			expect(actualBytes).toEqual(expectedBytes)
 			expect(decodeCapturePicture(actualBytes).pixels).toEqual(expectedPicture.pixels)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('holds one ownership lease through preflight and sheet output and releases afterwards', async () => {
+		const fixture = new ReaderFixture({ core, server })
+		try {
+			fixture.seed()
+			await fixture.capture({ selector: 'pages:mail', variants: ['light-390'], picture: true })
+			const marker = resolve(fixture.root, CAPTURE_DEFAULTS.requests, CAPTURE_OWNER_FILE)
+			const observed = resolve(fixture.root, 'tmp/sheets-owner-id.json')
+			fixture.write(
+				'tmp/sheets-owner-check.mjs',
+				`import { readFileSync, writeFileSync } from 'node:fs'\nexport const CAPTURE_CHECKS = [() => { writeFileSync(${JSON.stringify(observed)}, readFileSync(${JSON.stringify(marker)}, 'utf8')); return [] }]\n`,
+			)
+			const observation = { initialId: '' }
+			const sheets = new CaptureSheets({
+				reader: {
+					root: fixture.root,
+					get config() {
+						if (observation.initialId === '' && existsSync(marker)) {
+							const initial = parseJSON(
+								fixture.read(`${CAPTURE_DEFAULTS.requests}/${CAPTURE_OWNER_FILE}`).toString('utf8'),
+							)
+							observation.initialId =
+								isRecord(initial) && typeof initial.id === 'string' ? initial.id : ''
+						}
+						return resolve(fixture.root, READER_CONFIG)
+					},
+					journeys: resolve(fixture.root, READER_JOURNEYS),
+					checks: resolve(fixture.root, 'tmp/sheets-owner-check.mjs'),
+					selection: { selector: 'pages:mail', variants: ['light-390'] },
+					stdout: () => undefined,
+					stderr: () => undefined,
+				},
+				output: resolve(fixture.root, 'tmp/locked-sheets'),
+			})
+			expect(await sheets.execute()).toBe(0)
+			expect(observation.initialId).not.toBe('')
+			const record = parseJSON(fixture.read('tmp/sheets-owner-id.json').toString('utf8'))
+			expect(isRecord(record) ? record.id : undefined).toBe(observation.initialId)
+			expect(existsSync(marker)).toBe(false)
+			expect(existsSync(resolve(fixture.root, 'tmp/locked-sheets/sheet-001.png'))).toBe(true)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('stages sheet output atomically so a mid-write failure leaves no partial output directory and allows retry', async () => {
+		const fixture = new ReaderFixture({ core, server })
+		try {
+			fixture.seed()
+			await fixture.capture({ selector: 'pages:mail', variants: ['light-390'], picture: true })
+			const output = resolve(fixture.root, 'tmp/atomic-sheets')
+			const parent = resolve(fixture.root, 'tmp')
+			const fault = { injected: false }
+			const sheets = new CaptureSheets({
+				reader: {
+					get root() {
+						if (
+							!fault.injected &&
+							(existsSync(resolve(output, 'sheet-001.png')) ||
+								readdirSync(parent).some(
+									(name) =>
+										name.startsWith('atomic-sheets.') &&
+										name.endsWith('.tmp') &&
+										existsSync(resolve(parent, name, 'sheet-001.png')),
+								))
+						) {
+							fault.injected = true
+							throw new Error('simulated notes write fault')
+						}
+						return fixture.root
+					},
+					config: resolve(fixture.root, READER_CONFIG),
+					journeys: resolve(fixture.root, READER_JOURNEYS),
+					selection: { selector: 'pages:mail', variants: ['light-390'] },
+					stdout: () => undefined,
+					stderr: () => undefined,
+				},
+				output,
+			})
+			expect(await sheets.execute()).toBe(1)
+			expect(fault.injected).toBe(true)
+			expect(existsSync(output)).toBe(false)
+			expect(readdirSync(parent).filter((name) => name.startsWith('atomic-sheets.'))).toEqual([])
+			const retry = new CaptureSheets({
+				reader: {
+					root: fixture.root,
+					config: resolve(fixture.root, READER_CONFIG),
+					journeys: resolve(fixture.root, READER_JOURNEYS),
+					selection: { selector: 'pages:mail', variants: ['light-390'] },
+					stdout: () => undefined,
+					stderr: () => undefined,
+				},
+				output,
+			})
+			expect(await retry.execute()).toBe(0)
+			expect(existsSync(resolve(output, 'sheet-001.png'))).toBe(true)
 		} finally {
 			fixture.destroy()
 		}
