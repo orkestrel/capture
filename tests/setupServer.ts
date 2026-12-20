@@ -2413,7 +2413,11 @@ export class CaptureConsumer {
 	readonly #controller = new AbortController()
 	readonly #signal: AbortSignal
 
-	constructor(signal?: AbortSignal, population?: CapturePopulation) {
+	constructor(
+		signal?: AbortSignal,
+		population?: CapturePopulation,
+		parent = resolve(CAPTURE_WORKSPACE_ROOT, 'tmp'),
+	) {
 		requireCaptureBuild()
 		this.#signal =
 			signal === undefined
@@ -2449,11 +2453,8 @@ export class CaptureConsumer {
 			throw new Error(
 				'The installed browser provider must declare the installed Vitest version as its peer',
 			)
-		mkdirSync(resolve(CAPTURE_WORKSPACE_ROOT, 'tmp'), { recursive: true })
-		this.#scratch = createScratch({
-			parent: resolve(CAPTURE_WORKSPACE_ROOT, 'tmp'),
-			prefix: 'capture-consumer-',
-		})
+		mkdirSync(parent, { recursive: true })
+		this.#scratch = createScratch({ parent, prefix: 'capture-consumer-' })
 		try {
 			executeSync({
 				file: 'git',

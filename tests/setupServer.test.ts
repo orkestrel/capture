@@ -4,15 +4,7 @@ import type { CaptureClosureTrace } from './setupServer.js'
 import * as core from '@src/core'
 import * as server from '@src/server'
 import { execFileSync, spawn } from 'node:child_process'
-import {
-	existsSync,
-	mkdirSync,
-	readFileSync,
-	readdirSync,
-	utimesSync,
-	statSync,
-	writeFileSync,
-} from 'node:fs'
+import { existsSync, readFileSync, readdirSync, utimesSync, statSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { crc32, inflateSync } from 'node:zlib'
@@ -2099,14 +2091,14 @@ describe('a consumer workspace at a population', { timeout: FIXTURE_TIMEOUT }, (
 
 	it('refuses a population before it leaves a workspace behind', () => {
 		requireCaptureBuild()
-		const parent = resolve(CAPTURE_WORKSPACE_ROOT, 'tmp')
-		mkdirSync(parent, { recursive: true })
-		const before = readdirSync(parent).filter((name) => name.startsWith('capture-consumer-'))
-		for (const { population, reason } of CAPTURE_POPULATION_REFUSALS)
-			expect(() => new CaptureConsumer(undefined, population)).toThrow(reason)
-		expect(readdirSync(parent).filter((name) => name.startsWith('capture-consumer-'))).toEqual(
-			before,
-		)
+		const parent = createScratch({ prefix: 'capture-refusal-parent-' })
+		try {
+			for (const { population, reason } of CAPTURE_POPULATION_REFUSALS)
+				expect(() => new CaptureConsumer(undefined, population, parent.path)).toThrow(reason)
+			expect(readdirSync(parent.path)).toEqual([])
+		} finally {
+			parent.destroy()
+		}
 	})
 
 	it('times every stdout line of a real capture command as the buffered run prints it', async () => {
