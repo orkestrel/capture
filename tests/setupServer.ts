@@ -2425,8 +2425,9 @@ export class CaptureConsumer {
 		signal?: AbortSignal,
 		population?: CapturePopulation,
 		parent = resolve(CAPTURE_WORKSPACE_ROOT, 'tmp'),
+		root = CAPTURE_WORKSPACE_ROOT,
 	) {
-		requireCaptureBuild()
+		requireCaptureBuild(root)
 		this.#signal =
 			signal === undefined
 				? this.#controller.signal

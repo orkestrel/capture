@@ -4,7 +4,7 @@ import type { CaptureClosureTrace } from './setupServer.js'
 import * as core from '@src/core'
 import * as server from '@src/server'
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync, utimesSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { crc32, inflateSync } from 'node:zlib'
@@ -288,17 +288,20 @@ describe('H1 shared infrastructure', () => {
 	})
 	// H1w
 	it('refuses a stale consumer build before creating its workspace', () => {
-		requireCaptureBuild()
-		const built = resolve(CAPTURE_WORKSPACE_ROOT, 'dist/bin/main.js')
-		const original = statSync(built)
+		const stale = createScratch({ prefix: 'capture-stale-root-' })
+		const parent = createScratch({ prefix: 'capture-stale-parent-' })
 		try {
-			utimesSync(built, 1, 1)
-			expect(() => {
-				const consumer = new CaptureConsumer()
-				consumer.destroy()
-			}).toThrow('npm run build')
+			stale.write('dist/bin/main.js', '')
+			stale.write('src/server/leaf.ts', '')
+			utimesSync(resolve(stale.path, 'src/server/leaf.ts'), 2, 2)
+			utimesSync(resolve(stale.path, 'dist/bin/main.js'), 1, 1)
+			expect(() => new CaptureConsumer(undefined, undefined, parent.path, stale.path)).toThrow(
+				'npm run build',
+			)
+			expect(readdirSync(parent.path)).toEqual([])
 		} finally {
-			utimesSync(built, original.atime, original.mtime)
+			parent.destroy()
+			stale.destroy()
 		}
 	})
 	// H1w
