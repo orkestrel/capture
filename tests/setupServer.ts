@@ -318,12 +318,20 @@ export async function leaveCaptureTemporary(root: string, requests: string): Pro
 	const child = fork(
 		resolve(import.meta.dirname, 'fixtures/capture/Ownership.ts'),
 		[root, requests, 'crash'],
-		{ windowsHide: true, stdio: 'ignore' },
+		{ windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'ipc'] },
 	)
-	const [code] = await once(child, 'exit', { signal: AbortSignal.timeout(20_000) })
-	if (code !== 7 || child.pid === undefined)
-		throw new Error('Claim writer did not crash before linking')
-	return child.pid
+	const stderr: string[] = []
+	child.stderr?.setEncoding('utf8').on('data', (text: string) => stderr.push(text))
+	try {
+		const [code, signal] = await once(child, 'close', { signal: AbortSignal.timeout(20_000) })
+		if (code !== 7 || child.pid === undefined)
+			throw new Error(
+				`Claim writer exited (${String(code ?? signal)}) instead of crashing before linking:\n${stderr.join('')}`,
+			)
+		return child.pid
+	} finally {
+		if (child.exitCode === null && child.signalCode === null) child.kill()
+	}
 }
 
 /** Races real children while each winner samples active ownership, releases, and exits. */
