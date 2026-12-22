@@ -190,6 +190,8 @@ export function requireCaptureBuild(root = CAPTURE_WORKSPACE_ROOT): void {
 	if (
 		!existsSync(file) ||
 		Array.from(globSync('src/**/*', { cwd: root })).some((name) => {
+			// The shared config proof writes and removes a `config-build-*` module here while tests run.
+			if (/[\\/]config-build-/.test(name)) return false
 			const source = statSync(resolve(root, name))
 			return source.isFile() && source.mtimeMs > statSync(file).mtimeMs
 		})

@@ -365,6 +365,19 @@ describe('H1 shared infrastructure', () => {
 			scratch.destroy()
 		}
 	})
+	it('accepts a current build beside the throwaway module the config proof writes', () => {
+		const scratch = createScratch({ prefix: 'capture-build-scratch-' })
+		try {
+			scratch.write('dist/bin/main.js', '')
+			utimesSync(resolve(scratch.path, 'dist/bin/main.js'), 1, 1)
+			scratch.write('src/core/config-build-Yw8MQW/index.ts', '')
+			expect(() => requireCaptureBuild(scratch.path)).not.toThrow()
+			scratch.write('src/core/leaf.ts', '')
+			expect(() => requireCaptureBuild(scratch.path)).toThrow('npm run build')
+		} finally {
+			scratch.destroy()
+		}
+	})
 	// H1s
 	it(
 		'collects every claim and waits for all real contenders to exit',
