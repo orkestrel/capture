@@ -103,10 +103,10 @@
 	},
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.61.2",
-		"@orkestrel/guide": "^0.0.42",
-		"@orkestrel/probe": "^0.0.39",
+		"@orkestrel/guide": "^0.0.43",
+		"@orkestrel/probe": "^0.0.40",
 		"@orkestrel/scaffold": "^0.0.174",
-		"@orkestrel/test": "^0.0.66",
+		"@orkestrel/test": "^0.0.67",
 		"@types/node": "^24.19.5",
 		"@vitest/browser-playwright": "^5.0.5",
 		"oxfmt": "^0.84.0",
@@ -118,7 +118,7 @@
 		"vitest": "^5.1.2"
 	},
 	"peerDependencies": {
-		"@orkestrel/test": "^0.0.66",
+		"@orkestrel/test": "^0.0.67",
 		"@vitest/browser-playwright": "^5.0.5",
 		"playwright": "^1.65.0",
 		"vite": "^8.3.8",
