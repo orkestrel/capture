@@ -108,10 +108,10 @@ export const CAPTURE_USAGE_CASES = [
 
 /**
  * Bounds the real Vitest and Chromium consumer case under full-suite contention, in milliseconds.
- * Final npm test runs measured 18.33 s and 17.18 s. The required 2.5× budget is 45.825 s;
- * rounding up to a whole minute retains 60 s, with more than 3.27× headroom.
+ * Solo Windows runs measured ~32 s and full-suite parallel contention exceeded 60 s;
+ * raising the budget to 120 s retains more than 3.7× headroom.
  */
-export const CONSUMER_TIMEOUT = 60_000
+export const CONSUMER_TIMEOUT = 120_000
 
 /** Bounds, in milliseconds, a case that creates a Git workspace and spawns producer children. */
 export const FIXTURE_TIMEOUT = 60_000
